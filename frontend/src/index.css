@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@keyframes vibrato-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-2px); }
+  40% { transform: translateX(2px); }
+  60% { transform: translateX(-1.5px); }
+  80% { transform: translateX(1.5px); }
+}
+
+.animate-vibrato {
+  animation: vibrato-shake 0.15s ease-in-out infinite;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
