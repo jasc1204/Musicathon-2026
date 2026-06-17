@@ -4,6 +4,7 @@ interface LyricSegment {
   start: number;
   end: number;
   text: string;
+  words?: Array<{ start: number; end: number; text: string }>;
 }
 
 interface LyricsProps {
@@ -61,11 +62,27 @@ const Lyrics = ({
           ref={seg.isActive ? activeSegmentRef : null}
           className={`rounded-lg px-3 py-2 transition-all duration-300 ${
             seg.isActive
-              ? "bg-sky-500/15 text-sky-100 border border-sky-500/20 scale-[1.02]"
-              : "bg-white/[0.02] text-gray-400 border border-transparent"
+              ? "bg-sky-500/20 text-white border border-sky-400/30"
+              : "bg-white/[0.02] text-white/30 border border-transparent"
           }`}
         >
-          <p className="whitespace-pre-line leading-7">{seg.text}</p>
+          {seg.isActive && seg.words && seg.words.length > 0 ? (
+            <p className="leading-7">
+              {seg.words.map((w, wi) => {
+                const isWordActive = playbackTime >= w.start && playbackTime < w.end;
+                return (
+                  <span
+                    key={wi}
+                    className={isWordActive ? "text-white font-bold" : "text-white/70"}
+                  >
+                    {w.text}{" "}
+                  </span>
+                );
+              })}
+            </p>
+          ) : (
+            <p className="whitespace-pre-line leading-7">{seg.text}</p>
+          )}
         </div>
       ))}
     </div>
