@@ -4,29 +4,41 @@ import Lyrics from "../components/Lyrics";
 import PitchTracker from "../components/PitchTracker";
 import ProfileBar from "../components/ProfileBar";
 import usePitchAnalysis from "../hooks/usePitchAnalysis";
-import { getLyrics, getSyncedLyrics } from "../services/api";
+import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadAudio, saveSong } from "../services/api";
 import { NoteEvent, LyricSegment, freqToCentsOffset, formatTime } from "../utils/music";
+import { analyzeVocals } from "../utils/analyzeVocals";
+import type { SavedSong } from "../services/api";
 
-interface SyncedLine {
-  startTimeMs: number;
-  endTimeMs: number;
-  text: string;
-  words?: Array<{ startTimeMs: number; endTimeMs: number; text: string }>;
+interface RichSyncLine {
+  ts: number;
+  te: number;
+  l: Array<{ ts: number; te: number; x: string }>;
+  x?: string;
 }
 
-const parseSyncedLyrics = (body: string): SyncedLine[] => {
-  const lines: SyncedLine[] = [];
-  for (const raw of body.split("\n")) {
-    const m = raw.match(/^\[(\d{2}):(\d{2})\.(\d{2})\](.*)/);
-    if (!m) continue;
-    const ms = parseInt(m[1]) * 60000 + parseInt(m[2]) * 1000 + parseInt(m[3]) * 10;
-    lines.push({ startTimeMs: ms, endTimeMs: ms + 2000, text: m[4].trim() });
+const parseRichSync = (body: string): LyricSegment[] => {
+  const lines: RichSyncLine[] = JSON.parse(body);
+  const segments: LyricSegment[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const text = (line.x || line.l.map((w) => w.x).join(" ")).trim();
+    if (!text) continue;
+    const words = line.l.map((w) => ({
+      start: w.ts,
+      end: w.te,
+      text: w.x,
+    }));
+    segments.push({
+      start: line.ts,
+      end: line.te || (i + 1 < lines.length ? lines[i + 1].ts : line.ts + 3),
+      text,
+      words,
+    });
   }
-  for (let i = 0; i < lines.length - 1; i++) {
-    lines[i].endTimeMs = lines[i + 1].startTimeMs;
-  }
-  return lines;
+  return segments;
 };
+
+type PipelineStage = "idle" | "uploading" | "separating" | "analyzing" | "ready";
 
 const SongPlaying = (): React.ReactElement => {
   const { trackId } = useParams<{ trackId: string }>();
@@ -36,17 +48,23 @@ const SongPlaying = (): React.ReactElement => {
     trackName?: string;
     artistName?: string;
     albumName?: string;
+    albumCover?: string;
     hasSubtitles?: boolean;
+    hasRichsync?: boolean;
+    savedSong?: SavedSong;
   } | null;
 
   const songTitle = trackState?.trackName || "Unknown Song";
   const artistName = trackState?.artistName || "Unknown Artist";
 
   const [lyricSegments, setLyricSegments] = useState<LyricSegment[]>([]);
-  const [targetNotes] = useState<NoteEvent[]>([]);
+  const [targetNotes, setTargetNotes] = useState<NoteEvent[]>([]);
   const [loadingLyrics, setLoadingLyrics] = useState(true);
   const [lyricsError, setLyricsError] = useState("");
-  const [audioSource] = useState<string>("");
+  const [audioSource, setAudioSource] = useState<string>("");
+  const [pipelineStage, setPipelineStage] = useState<PipelineStage>("idle");
+  const [pipelineProgress, setPipelineProgress] = useState("");
+  const [pipelinePercent, setPipelinePercent] = useState(0);
 
   const [playbackTime, setPlaybackTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -61,8 +79,6 @@ const SongPlaying = (): React.ReactElement => {
   const playbackRafRef = useRef<number | null>(null);
   const currentTargetRef = useRef<NoteEvent | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
 
   const latestPitchRef = useRef<{
     detectedNote: string | null;
@@ -73,6 +89,39 @@ const SongPlaying = (): React.ReactElement => {
 
   const pitchAnalysis = usePitchAnalysis();
   const performanceStartTime = useRef<number>(0);
+  const savedSongLoaded = useRef(false);
+
+  useEffect(() => {
+    if (savedSongLoaded.current) return;
+    const saved = trackState?.savedSong;
+    if (!saved) return;
+    savedSongLoaded.current = true;
+
+    const loadSavedSong = async () => {
+      const audioUrl = saved.lead_vocals_url || saved.audio_url;
+      if (!audioUrl) return;
+
+      setAudioSource(saved.audio_url);
+      setPipelineStage("analyzing");
+      setPipelinePercent(85);
+      setPipelineProgress(saved.lead_vocals_url ? "Loading saved lead vocals..." : "Loading saved audio...");
+
+      try {
+        const notes = await analyzeVocals(audioUrl);
+        setTargetNotes(notes);
+        setPipelinePercent(100);
+        setPipelineStage("ready");
+        setPipelineProgress("");
+      } catch (err) {
+        console.error("Failed to analyze saved song:", err);
+        setPipelineStage("idle");
+        setPipelineProgress("");
+        setPipelinePercent(0);
+      }
+    };
+
+    loadSavedSong();
+  }, [trackState?.savedSong]);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,17 +136,10 @@ const SongPlaying = (): React.ReactElement => {
       setLoadingLyrics(true);
       setLyricsError("");
       try {
-        const subData = await getSyncedLyrics(id);
-        if (subData.subtitle?.subtitle_body) {
-          const parsed = parseSyncedLyrics(subData.subtitle.subtitle_body);
-          if (!cancelled) {
-            const segments: LyricSegment[] = parsed.map((l) => ({
-              start: l.startTimeMs / 1000,
-              end: l.endTimeMs / 1000,
-              text: l.text,
-            }));
-            setLyricSegments(segments);
-          }
+        const richData = await getRichSync(id);
+        if (richData.richsync?.richsync_body && !cancelled) {
+          const segments = parseRichSync(richData.richsync.richsync_body);
+          setLyricSegments(segments);
         } else {
           const lyricsData = await getLyrics(id);
           if (!cancelled && lyricsData.lyrics?.lyrics_body) {
@@ -123,6 +165,144 @@ const SongPlaying = (): React.ReactElement => {
     load();
     return () => { cancelled = true; };
   }, [trackId]);
+
+  const saveSongToLibrary = async (audioUrl: string, leadVocalsUrl: string) => {
+    try {
+      await saveSong({
+        musixmatch_track_id: parseInt(trackId || "0", 10),
+        track_name: songTitle,
+        artist_name: artistName,
+        album_name: trackState?.albumName || "",
+        album_cover: trackState?.albumCover || "",
+        audio_url: audioUrl,
+        lead_vocals_url: leadVocalsUrl,
+        has_richsync: trackState?.hasRichsync ? 1 : 0,
+        has_subtitles: trackState?.hasSubtitles ? 1 : 0,
+      });
+    } catch (e) {
+      console.error("Failed to save song:", e);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      setPipelineStage("uploading");
+      setPipelineProgress("Uploading audio...");
+      setPipelinePercent(5);
+
+      const uploadResult = await uploadAudio(file);
+      setAudioSource(uploadResult.url);
+
+      setPipelineStage("separating");
+      setPipelineProgress("Uploading to LALAL.AI...");
+      setPipelinePercent(10);
+
+      const lalalUploadResult = await lalalUpload(file);
+      const sourceId = lalalUploadResult.id;
+
+      setPipelineProgress("Extracting lead vocals + backing...");
+      setPipelinePercent(15);
+      const sepResult = await lalalSeparate(sourceId, "vocals", "lead_back");
+      const taskId = sepResult.task_id;
+
+      let leadVocalsUrl = "";
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        let checkResult: Record<string, { status: string; progress?: number; result?: { tracks: Array<{ label: string; local_url?: string }> } }>;
+        try {
+          checkResult = await lalalCheck([taskId]);
+        } catch (e) {
+          setPipelineProgress(`Separating vocals... check failed, retrying (${i * 3}s)`);
+          continue;
+        }
+        const taskData = checkResult[taskId];
+
+        if (!taskData) {
+          setPipelineProgress(`Separating vocals... waiting (${i * 3}s)`);
+          continue;
+        }
+
+        if (taskData.status === "success" && taskData.result?.tracks) {
+          for (const track of taskData.result.tracks) {
+            if (track.label === "vocals@0" && track.local_url) {
+              leadVocalsUrl = track.local_url;
+            }
+          }
+          console.log("[LALAL] Separation complete. leadVocalsUrl:", leadVocalsUrl);
+          break;
+        }
+        if (taskData.status === "error" || taskData.status === "cancelled") {
+          throw new Error("LALAL.AI separation failed");
+        }
+        const pct = taskData.progress ?? 0;
+        const displayPct = 15 + Math.round(pct * 0.65);
+        setPipelinePercent(displayPct);
+        setPipelineProgress(`Separating vocals... ${pct}%`);
+      }
+
+      const analyzeUrl = leadVocalsUrl || uploadResult.url;
+      setPipelineStage("analyzing");
+      setPipelinePercent(85);
+      setPipelineProgress(leadVocalsUrl ? "Analyzing lead vocals for notes..." : "Analyzing original audio for notes...");
+      const notes = await analyzeVocals(analyzeUrl);
+      setTargetNotes(notes);
+
+      saveSongToLibrary(uploadResult.url, leadVocalsUrl);
+
+      setPipelinePercent(100);
+      setPipelineStage("ready");
+      setPipelineProgress("");
+    } catch (err) {
+      console.error("Pipeline error:", err);
+      try {
+        setPipelineStage("analyzing");
+        setPipelineProgress("LALAL failed — analyzing original audio directly...");
+        const notes = await analyzeVocals(audioSource || URL.createObjectURL(file!));
+        setTargetNotes(notes);
+        saveSongToLibrary(audioSource || "", "");
+        setPipelinePercent(100);
+        setPipelineStage("ready");
+        setPipelineProgress("");
+      } catch {
+        setPipelineStage("idle");
+        setPipelineProgress("");
+        setPipelinePercent(0);
+      }
+    }
+  };
+
+  const handleSkipLALAL = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      setPipelineStage("uploading");
+      setPipelineProgress("Uploading audio...");
+      setPipelinePercent(10);
+      const uploadResult = await uploadAudio(file);
+      setAudioSource(uploadResult.url);
+
+      setPipelineStage("analyzing");
+      setPipelinePercent(50);
+      setPipelineProgress("Analyzing audio for notes...");
+      const notes = await analyzeVocals(uploadResult.url);
+      setTargetNotes(notes);
+
+      saveSongToLibrary(uploadResult.url, "");
+
+      setPipelinePercent(100);
+      setPipelineStage("ready");
+      setPipelineProgress("");
+    } catch (err) {
+      console.error("Upload/analyze error:", err);
+      setPipelineStage("idle");
+      setPipelineProgress("");
+      setPipelinePercent(0);
+    }
+  };
 
   const togglePlayback = async () => {
     const audio = audioElementRef.current;
@@ -239,18 +419,6 @@ const SongPlaying = (): React.ReactElement => {
       silentGain.gain.value = 0;
       workletNode.connect(silentGain);
       silentGain.connect(audioCtx.destination);
-
-      try {
-        const recorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = recorder;
-        recordedChunksRef.current = [];
-        recorder.ondataavailable = (e) => {
-          if (e.data.size > 0) recordedChunksRef.current.push(e.data);
-        };
-        recorder.start(1000);
-      } catch {
-        console.warn("MediaRecorder not available");
-      }
     } catch (err) {
       console.error("Microphone access denied:", err);
       stopDetection();
@@ -267,10 +435,6 @@ const SongPlaying = (): React.ReactElement => {
       workletNodeRef.current.disconnect();
       workletNodeRef.current = null;
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
-    mediaRecorderRef.current = null;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -297,9 +461,15 @@ const SongPlaying = (): React.ReactElement => {
         state: {
           songTitle,
           artistName,
+          albumName: trackState?.albumName,
+          albumCover: trackState?.albumCover,
+          hasSubtitles: trackState?.hasSubtitles,
+          hasRichsync: trackState?.hasRichsync,
+          savedSong: trackState?.savedSong,
           pitchRecords: records,
           centsHistory: pitchAnalysis.getCentsHistory(),
           duration,
+          targetNotes,
         },
       });
     }
@@ -321,6 +491,8 @@ const SongPlaying = (): React.ReactElement => {
   }, [currentTargetNote]);
 
   const progressPercent = duration > 0 ? (playbackTime / duration) * 100 : 0;
+
+  const isPipelineWorking = pipelineStage !== "idle" && pipelineStage !== "ready";
 
   return (
     <div className="w-full h-screen bg-black flex flex-col overflow-hidden">
@@ -349,57 +521,96 @@ const SongPlaying = (): React.ReactElement => {
             <p className="text-xs text-white/40">{artistName}</p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={togglePlayback}
-              className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-sm font-semibold transition-all duration-200"
-            >
-              {songPlaying ? "⏸ Pause" : "▶ Play"}
-            </button>
-
-            <button
-              onClick={listening ? stopDetection : startDetection}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 ${
-                listening
-                  ? "bg-red-500/20 border border-red-500/30 text-red-300 hover:bg-red-500/30"
-                  : "bg-green-500 hover:bg-green-400 text-white"
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${listening ? "bg-red-400 animate-pulse" : "bg-white"}`} />
-              {listening ? "Stop Mic" : "Start Mic"}
-            </button>
-          </div>
-
-          <div className="flex-1 flex items-center gap-2">
-            <span className="text-xs text-white/40 w-10 text-right tabular-nums">{formatTime(playbackTime)}</span>
-            <div className="flex-1 relative">
-              <input
-                type="range"
-                min="0"
-                max={duration || 0}
-                step="0.01"
-                value={playbackTime}
-                onChange={handleSeek}
-                disabled={!duration}
-                className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
-                style={{
-                  background: `linear-gradient(to right, #0ea5e9 ${progressPercent}%, rgba(255,255,255,0.1) ${progressPercent}%)`,
-                }}
-              />
+          {!audioSource && (
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-all duration-200 cursor-pointer">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                Upload MP3
+                <input type="file" accept="audio/*" onChange={handleFileUpload} className="hidden" disabled={isPipelineWorking} />
+              </label>
+              <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.05] border border-white/10 hover:bg-white/[0.08] text-sm font-semibold text-white/60 transition-all duration-200 cursor-pointer">
+                Skip LALAL
+                <input type="file" accept="audio/*" onChange={handleSkipLALAL} className="hidden" disabled={isPipelineWorking} />
+              </label>
             </div>
-            <span className="text-xs text-white/40 w-10 tabular-nums">{formatTime(duration)}</span>
+          )}
 
-            {detectedNote && (
-              <div className="flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-md bg-white/5 border border-white/10">
-                <span className="text-sm font-bold font-mono text-sky-300">{detectedNote}</span>
-                <span className={`text-[10px] font-mono tabular-nums ${
-                  Math.abs(centsOff) <= 25 ? "text-green-400" : Math.abs(centsOff) <= 50 ? "text-yellow-400" : "text-red-400"
-                }`}>
-                  {centsOff > 0 ? "+" : ""}{centsOff}c
-                </span>
+          {isPipelineWorking && (
+             <div className="w-full space-y-2">
+               <div className="flex items-center gap-2">
+                 <div className="w-3 h-3 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
+                 <span className="text-xs text-sky-300">{pipelineProgress}</span>
+               </div>
+               <div className="w-full h-1.5 rounded-full bg-white/5 overflow-hidden">
+                 <div
+                   className="h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-300 transition-all duration-500"
+                   style={{ width: `${pipelinePercent}%` }}
+                 />
+               </div>
+             </div>
+           )}
+
+          {audioSource && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={togglePlayback}
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-sm font-semibold transition-all duration-200"
+              >
+                {songPlaying ? "⏸ Pause" : "▶ Play"}
+              </button>
+
+              <button
+                onClick={listening ? stopDetection : startDetection}
+                className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 ${
+                  listening
+                    ? "bg-red-500/20 border border-red-500/30 text-red-300 hover:bg-red-500/30"
+                    : "bg-green-500 hover:bg-green-400 text-white"
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${listening ? "bg-red-400 animate-pulse" : "bg-white"}`} />
+                {listening ? "Stop Mic" : "Start Mic"}
+              </button>
+            </div>
+          )}
+
+          {audioSource && (
+            <div className="flex-1 flex items-center gap-2">
+              <span className="text-xs text-white/40 w-10 text-right tabular-nums">{formatTime(playbackTime)}</span>
+              <div className="flex-1 relative">
+                <input
+                  type="range"
+                  min="0"
+                  max={duration || 0}
+                  step="0.01"
+                  value={playbackTime}
+                  onChange={handleSeek}
+                  disabled={!duration}
+                  className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                  style={{
+                    background: `linear-gradient(to right, #0ea5e9 ${progressPercent}%, rgba(255,255,255,0.1) ${progressPercent}%)`,
+                  }}
+                />
               </div>
-            )}
-          </div>
+              <span className="text-xs text-white/40 w-10 tabular-nums">{formatTime(duration)}</span>
+
+              {detectedNote && (
+                <div className="flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-md bg-white/5 border border-white/10">
+                  <span className="text-sm font-bold font-mono text-sky-300">{detectedNote}</span>
+                  <span className={`text-[10px] font-mono tabular-nums ${
+                    Math.abs(centsOff) <= 25 ? "text-green-400" : Math.abs(centsOff) <= 50 ? "text-yellow-400" : "text-red-400"
+                  }`}>
+                    {centsOff > 0 ? "+" : ""}{centsOff}c
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {targetNotes.length > 0 && (
+            <span className="text-xs text-sky-400/60">{targetNotes.length} notes detected</span>
+          )}
         </div>
       </div>
 
@@ -415,7 +626,17 @@ const SongPlaying = (): React.ReactElement => {
       )}
 
       <div className="flex-1 flex gap-0 min-h-0 overflow-hidden">
-        {lyricsError ? (
+        {!audioSource ? (
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center space-y-3">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-white/10 mx-auto">
+                <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
+              </svg>
+              <p className="text-sm text-white/30">Upload the official MP3 of this song to start practicing</p>
+              <p className="text-xs text-white/15">Use the official release for synced lyrics to align correctly</p>
+            </div>
+          </div>
+        ) : lyricsError ? (
           <div className="flex-1 flex items-center justify-center">
             <p className="text-red-400 text-sm">{lyricsError}</p>
           </div>
