@@ -1,6 +1,9 @@
+import { useNavigate } from "react-router-dom";
 import ProfileBar from "../components/ProfileBar";
 
 const Menu = () => {
+  const navigate = useNavigate();
+
   return (
     <div className="bg-black w-full min-h-screen text-white">
       <div className="flex items-center justify-between px-8 py-3 border-b border-white/5">
@@ -50,9 +53,9 @@ const Menu = () => {
       </div>
 
       <div className="px-8 pt-8 pb-20 space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <button
-            onClick={() => window.location.href = "/search"}
+            onClick={() => navigate("/search")}
             className="group relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.055] hover:border-white/10 p-6 text-left transition-all duration-300 cursor-pointer"
           >
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-gradient-to-r from-sky-500/10 via-transparent to-sky-900/10" />
@@ -68,7 +71,23 @@ const Menu = () => {
           </button>
 
           <button
-            onClick={() => window.location.href = "/sing/0"}
+            onClick={() => navigate("/my-songs")}
+            className="group relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.055] hover:border-white/10 p-6 text-left transition-all duration-300 cursor-pointer"
+          >
+            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-gradient-to-r from-orange-500/10 via-transparent to-orange-900/10" />
+            <div className="relative z-10">
+              <div className="w-12 h-12 rounded-xl bg-orange-500/10 flex items-center justify-center mb-4">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-orange-400">
+                  <path d="M4 6h16M4 10h16M4 14h10M4 18h7" />
+                </svg>
+              </div>
+              <h3 className="text-lg font-bold text-white mb-1">My Songs</h3>
+              <p className="text-sm text-white/40">Your saved songs with audio — no re-upload needed</p>
+            </div>
+          </button>
+
+          <button
+            onClick={() => navigate("/sing/0")}
             className="group relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.055] hover:border-white/10 p-6 text-left transition-all duration-300 cursor-pointer"
           >
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-gradient-to-r from-sky-500/10 via-transparent to-sky-900/10" />
@@ -84,7 +103,7 @@ const Menu = () => {
           </button>
 
           <button
-            onClick={() => window.location.href = "/search"}
+            onClick={() => navigate("/search")}
             className="group relative overflow-hidden rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.055] hover:border-white/10 p-6 text-left transition-all duration-300 cursor-pointer"
           >
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 bg-gradient-to-r from-sky-500/10 via-transparent to-sky-900/10" />
