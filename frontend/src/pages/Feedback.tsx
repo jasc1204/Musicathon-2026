@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import ProfileBar from "../components/ProfileBar";
 import { getCoachFeedback, getCoachVoiceFeedback } from "../services/api";
+import type { SavedSong } from "../services/api";
+import type { NoteEvent } from "../utils/music";
 
 interface PitchRecord {
   note: string;
@@ -21,9 +23,15 @@ interface CentsHistoryPoint {
 interface LocationState {
   songTitle?: string;
   artistName?: string;
+  albumName?: string;
+  albumCover?: string;
+  hasSubtitles?: boolean;
+  hasRichsync?: boolean;
+  savedSong?: SavedSong;
   pitchRecords?: PitchRecord[];
   centsHistory?: CentsHistoryPoint[];
   duration?: number;
+  targetNotes?: NoteEvent[];
 }
 
 interface FeedbackData {
@@ -49,6 +57,7 @@ const Feedback = () => {
   const pitchRecords = state.pitchRecords || [];
   const centsHistory = state.centsHistory || [];
   const duration = state.duration || 0;
+  const targetNotes = state.targetNotes || [];
 
   const [feedback, setFeedback] = useState<FeedbackData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,11 +73,13 @@ const Feedback = () => {
       try {
         const data = await getCoachFeedback({
           pitch_history: pitchRecords,
-          target_notes: centsHistory.map((c) => ({
-            note: c.targetNote,
-            start: c.time,
-            end: c.time + 0.5,
-          })),
+          target_notes: targetNotes.length > 0
+            ? targetNotes.map((n) => ({ note: n.note, start: n.start, end: n.end }))
+            : centsHistory.map((c) => ({
+                note: c.targetNote,
+                start: c.time,
+                end: c.time + 0.5,
+              })),
           song_title: songTitle,
           artist: artistName,
         });
@@ -262,7 +273,15 @@ const Feedback = () => {
         <div className="flex items-center gap-3 pt-2">
           <button
             onClick={() => navigate(`/sing/${trackId}`, {
-              state: { trackName: songTitle, artistName },
+              state: {
+                trackName: songTitle,
+                artistName,
+                albumName: state.albumName,
+                albumCover: state.albumCover,
+                hasSubtitles: state.hasSubtitles,
+                hasRichsync: state.hasRichsync,
+                savedSong: state.savedSong,
+              },
             })}
             className="px-6 py-2.5 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-colors"
           >
