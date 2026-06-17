@@ -12,6 +12,7 @@ interface LyricsProps {
   playbackTime?: number;
   loading?: boolean;
   error?: string;
+  debug?: boolean;
 }
 
 const Lyrics = ({
@@ -19,12 +20,16 @@ const Lyrics = ({
   playbackTime = 0,
   loading = false,
   error = "",
+  debug = false,
 }: LyricsProps) => {
   const hasSegments = Array.isArray(segments) && segments.length > 0;
   const activeSegmentRef = useRef<HTMLDivElement | null>(null);
 
   const activeSegmentIndex = useMemo(() => {
     if (!hasSegments) return -1;
+    for (let i = segments.length - 1; i >= 0; i--) {
+      if (playbackTime >= Number(segments[i].start) && playbackTime < Number(segments[i].end)) return i;
+    }
     for (let i = segments.length - 1; i >= 0; i--) {
       if (playbackTime >= Number(segments[i].start)) return i;
     }
@@ -56,6 +61,11 @@ const Lyrics = ({
 
   return (
     <div className="flex flex-col justify-center text-gray-200 space-y-2">
+      {debug && (
+        <div className="text-[10px] font-mono text-sky-400/60 text-center">
+          t={playbackTime.toFixed(2)} seg={activeSegmentIndex}
+        </div>
+      )}
       {visibleSegments.map((seg) => (
         <div
           key={`${seg.start}-${seg.end}-${seg.index}`}
@@ -75,13 +85,18 @@ const Lyrics = ({
                     key={wi}
                     className={isWordActive ? "text-white font-bold" : "text-white/70"}
                   >
-                    {w.text}{" "}
+                    {w.text}{debug ? <sup className="text-[9px] text-sky-400/50">{w.start.toFixed(1)}</sup> : ""}{" "}
                   </span>
                 );
               })}
             </p>
           ) : (
             <p className="whitespace-pre-line leading-7">{seg.text}</p>
+          )}
+          {debug && (
+            <div className="text-[9px] font-mono text-white/20 mt-1">
+              [{seg.start.toFixed(2)} - {seg.end.toFixed(2)}]
+            </div>
           )}
         </div>
       ))}
