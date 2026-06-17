@@ -37,8 +37,8 @@ const Lyrics = ({
       return first2.map((s, i) => ({ ...s, index: i, isActive: i === 0 }));
     }
 
-    const start = Math.max(0, activeSegmentIndex - 1);
-    const end = Math.min(segments.length, activeSegmentIndex + 3);
+    const start = activeSegmentIndex;
+    const end = Math.min(segments.length, activeSegmentIndex + 2);
     const result = [];
     for (let i = start; i < end; i++) {
       result.push({ ...segments[i], index: i, isActive: i === activeSegmentIndex });
