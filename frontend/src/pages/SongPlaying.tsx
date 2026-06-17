@@ -22,7 +22,7 @@ const parseRichSync = (body: string): LyricSegment[] => {
     const line = lines[i];
     const text = (line.x || line.l.map((w) => w.c).join("")).trim();
     if (!text) continue;
-    const lineEnd = line.te || (i + 1 < lines.length ? lines[i + 1].ts : line.ts + 3);
+    const lineEnd = line.te != null && line.te > 0 ? line.te : (i + 1 < lines.length ? lines[i + 1].ts : line.ts + 3);
     const words: Array<{ start: number; end: number; text: string }> = [];
     for (let j = 0; j < line.l.length; j++) {
       const w = line.l[j];
@@ -72,6 +72,19 @@ const SongPlaying = (): React.ReactElement => {
   const [audioSource, setAudioSource] = useState<string>("");
   const [noVocalsUrl, setNoVocalsUrl] = useState<string>("");
   const [audioMode, setAudioMode] = useState<"full" | "instrumental">("full");
+  const [debugMode, setDebugMode] = useState(false);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "`" || e.key === "~") {
+        e.preventDefault();
+        setDebugMode(prev => !prev);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
   const [pipelineStage, setPipelineStage] = useState<PipelineStage>("idle");
   const [pipelineProgress, setPipelineProgress] = useState("");
   const [pipelinePercent, setPipelinePercent] = useState(0);
@@ -277,8 +290,8 @@ const SongPlaying = (): React.ReactElement => {
       setPipelineProgress("");
     } catch (err) {
       console.error("Pipeline error:", err);
-      setPipelineStage("idle");
-      setPipelineProgress("LALAL separation failed. Please try again.");
+      setPipelineStage("error");
+      setPipelineProgress(err instanceof Error ? err.message : "LALAL separation failed. Please try again.");
       setPipelinePercent(0);
     }
   };
@@ -471,7 +484,7 @@ const SongPlaying = (): React.ReactElement => {
 
   const progressPercent = duration > 0 ? (playbackTime / duration) * 100 : 0;
 
-  const isPipelineWorking = pipelineStage !== "idle" && pipelineStage !== "ready";
+  const isPipelineWorking = pipelineStage !== "idle" && pipelineStage !== "ready" && pipelineStage !== "error";
 
   return (
     <div className="w-full h-screen bg-black flex flex-col overflow-hidden">
@@ -493,7 +506,7 @@ const SongPlaying = (): React.ReactElement => {
               <p className="text-xs text-white/40">{artistName}</p>
             </div>
 
-          {!audioSource && !isPipelineWorking && (
+          {!audioSource && !isPipelineWorking && pipelineStage !== "error" && (
             <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-all duration-200 cursor-pointer">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
@@ -501,6 +514,19 @@ const SongPlaying = (): React.ReactElement => {
               Upload MP3
               <input type="file" accept="audio/*" onChange={handleFileUpload} className="hidden" />
             </label>
+          )}
+
+          {pipelineStage === "error" && (
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-red-300">{pipelineProgress}</span>
+              <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-all duration-200 cursor-pointer">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                Retry
+                <input type="file" accept="audio/*" onChange={(e) => { setPipelineStage("idle"); setPipelineProgress(""); handleFileUpload(e); }} className="hidden" />
+              </label>
+            </div>
           )}
 
           {isPipelineWorking && (
@@ -630,6 +656,7 @@ const SongPlaying = (): React.ReactElement => {
               playbackTime={playbackTime}
               loading={loadingLyrics}
               error={lyricsError}
+              debug={debugMode}
             />
 
             {targetNotes.length > 0 && (
@@ -644,6 +671,15 @@ const SongPlaying = (): React.ReactElement => {
           </div>
         )}
       </div>
+      {debugMode && (
+        <div className="fixed bottom-0 left-0 right-0 bg-black/90 text-[10px] font-mono text-green-400 p-2 z-50 max-h-32 overflow-y-auto">
+          <div>t={playbackTime.toFixed(2)} note={currentTargetNote ? `${currentTargetNote.note} ${currentTargetNote.start.toFixed(2)}-${currentTargetNote.end.toFixed(2)}` : "none"}</div>
+          <div>segments={lyricSegments.length} notes={targetNotes.length} detected={detectedNote ?? "-"} cents={centsOff}</div>
+          {lyricSegments.filter(s => s.words).flatMap(s => s.words!).filter(w => playbackTime >= w.start - 0.5 && playbackTime <= w.end + 0.5).slice(0, 5).map((w, i) => (
+            <div key={i}>"{w.text}" {w.start.toFixed(2)}-{w.end.toFixed(2)} {(w.end - w.start).toFixed(2)}s {playbackTime >= w.start && playbackTime < w.end ? " ACTIVE" : ""}</div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
