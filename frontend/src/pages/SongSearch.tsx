@@ -10,6 +10,7 @@ interface TrackResult {
   album_name: string;
   has_lyrics: number;
   has_subtitles: number;
+  has_richsync: number;
 }
 
 const SongSearch = () => {
@@ -36,13 +37,15 @@ const SongSearch = () => {
     }
   };
 
-  const handleSelectTrack = (track: TrackResult) => {
+  const handleSelectTrack = (track: TrackResult & { album_cover?: string }) => {
     navigate(`/sing/${track.track_id}`, {
       state: {
         trackName: track.track_name,
         artistName: track.artist_name,
         albumName: track.album_name,
+        albumCover: track.album_cover || "",
         hasSubtitles: track.has_subtitles === 1,
+        hasRichsync: track.has_richsync === 1,
       },
     });
   };
@@ -117,10 +120,13 @@ const SongSearch = () => {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {track.has_subtitles === 1 && (
-                    <span className="px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/20 text-[10px] text-green-300">Synced</span>
+                  {track.has_richsync === 1 && (
+                    <span className="px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/20 text-[10px] text-green-300">Word Synced</span>
                   )}
-                  {track.has_lyrics === 1 && (
+                  {track.has_subtitles === 1 && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-300">Line Synced</span>
+                  )}
+                  {track.has_lyrics === 1 && !track.has_richsync && !track.has_subtitles && (
                     <span className="px-2 py-0.5 rounded-full bg-sky-500/10 border border-sky-500/20 text-[10px] text-sky-300">Lyrics</span>
                   )}
                 </div>
