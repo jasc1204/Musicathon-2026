@@ -54,6 +54,20 @@ def init_db():
     existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(songs)").fetchall()}
     if "no_vocals_url" not in existing_cols:
         conn.execute("ALTER TABLE songs ADD COLUMN no_vocals_url TEXT DEFAULT ''")
+    conn.execute("""CREATE TABLE IF NOT EXISTS takes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        musixmatch_track_id INTEGER NOT NULL,
+        pitch_score REAL DEFAULT 0,
+        stability_score REAL DEFAULT 0,
+        timing_score REAL DEFAULT 0,
+        vibrato_pct REAL DEFAULT 0,
+        breath_gaps INTEGER DEFAULT 0,
+        overall_score REAL DEFAULT 0,
+        problem_spots TEXT DEFAULT '[]',
+        segment_scores TEXT DEFAULT '[]',
+        duration REAL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""")
     conn.commit()
     conn.close()
 
@@ -496,6 +510,56 @@ async def delete_song(track_id: int):
                     del LALAL_DOWNLOAD_CACHE[k]
         conn.execute("DELETE FROM songs WHERE musixmatch_track_id = ?", (track_id,))
         conn.commit()
+    conn.close()
+    return {"status": "deleted"}
+
+
+@app.post("/api/takes")
+async def save_take(request: Request):
+    body = await request.json()
+    track_id = body.get("musixmatch_track_id")
+    if not track_id:
+        raise HTTPException(400, "musixmatch_track_id required")
+    conn = get_db()
+    ps = body.get("problem_spots", [])
+    ss = body.get("segment_scores", [])
+    ps_str = ps if isinstance(ps, str) else json.dumps(ps)
+    ss_str = ss if isinstance(ss, str) else json.dumps(ss)
+    conn.execute("""INSERT INTO takes (musixmatch_track_id, pitch_score, stability_score, timing_score, vibrato_pct, breath_gaps, overall_score, problem_spots, segment_scores, duration)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (track_id, body.get("pitch_score", 0), body.get("stability_score", 0), body.get("timing_score", 0),
+         body.get("vibrato_pct", 0), body.get("breath_gaps", 0), body.get("overall_score", 0),
+         ps_str, ss_str,
+         body.get("duration", 0)))
+    conn.commit()
+    take_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    conn.close()
+    return {"status": "created", "id": take_id}
+
+
+@app.get("/api/takes")
+async def list_takes(musixmatch_track_id: int = Query(...)):
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM takes WHERE musixmatch_track_id = ? ORDER BY created_at DESC", (musixmatch_track_id,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/takes/{take_id}")
+async def get_take(take_id: int):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM takes WHERE id = ?", (take_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(404, "Take not found")
+    return dict(row)
+
+
+@app.delete("/api/takes/{take_id}")
+async def delete_take(take_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM takes WHERE id = ?", (take_id,))
+    conn.commit()
     conn.close()
     return {"status": "deleted"}
 
