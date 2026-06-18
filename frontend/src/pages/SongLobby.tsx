@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
+import Navbar from "../components/Navbar";
 import { listTakes, type SavedSong } from "../services/api";
 
 interface LocationState {
@@ -79,20 +80,9 @@ const SongLobby = () => {
 
   return (
     <div className="bg-[#0a0a0f] w-full min-h-screen text-white relative overflow-hidden">
-      {/* Background */}
-      <div className="absolute inset-0 opacity-[0.03]" style={{
-        backgroundImage: "linear-gradient(rgba(255,255,255,0.3) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.3) 1px, transparent 1px)",
-        backgroundSize: "60px 60px",
-      }} />
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] opacity-[0.04] rounded-full blur-[120px] pointer-events-none bg-sky-500" />
-      <div className="absolute bottom-0 left-0 w-[400px] h-[400px] opacity-[0.03] rounded-full blur-[100px] pointer-events-none bg-purple-500" />
-
       {/* Header */}
-      <div className="relative z-10 flex items-center gap-3 px-8 py-4 border-b border-white/[0.04]">
-        <button onClick={() => navigate("/menu")} className="text-white/40 hover:text-white/80 transition-colors">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5m7-7l-7 7 7 7" /></svg>
-        </button>
-        <span className="text-lg font-extrabold tracking-tight text-white/80">Song Setup</span>
+      <div className="relative z-10">
+        <Navbar />
       </div>
 
       <div className="relative z-10 max-w-2xl mx-auto px-8 py-10">
@@ -178,24 +168,24 @@ const SongLobby = () => {
               onClick={() => setAudioMode("full")}
               className={`flex-1 py-3 rounded-xl text-sm font-semibold transition-all duration-200 ${
                 audioMode === "full"
-                  ? "bg-sky-600 text-white shadow-lg shadow-sky-600/20"
-                  : "bg-white/[0.04] text-white/40 hover:bg-white/[0.07] border border-white/[0.06]"
+                  ? "bg-sky-500/10 text-sky-300 border border-sky-500/20"
+                  : "bg-white/[0.02] text-white/40 hover:bg-white/[0.05] border border-white/[0.06]"
               }`}
             >
-              &#127925; Full Mix
+               Full Mix
             </button>
             <button
               onClick={() => setAudioMode("instrumental")}
               disabled={!hasInstrumental}
               className={`flex-1 py-3 rounded-xl text-sm font-semibold transition-all duration-200 ${
                 audioMode === "instrumental"
-                  ? "bg-purple-600 text-white shadow-lg shadow-purple-600/20"
+                  ? "bg-sky-500/10 text-sky-300 border border-sky-500/20"
                   : hasInstrumental
-                    ? "bg-white/[0.04] text-white/40 hover:bg-white/[0.07] border border-white/[0.06]"
+                    ? "bg-white/[0.02] text-white/40 hover:bg-white/[0.05] border border-white/[0.06]"
                     : "bg-white/[0.02] text-white/15 border border-white/[0.04] cursor-not-allowed"
               }`}
             >
-              &#127930; Instrumental
+               Instrumental
               {!hasInstrumental && <span className="text-[9px] ml-1 opacity-50">(no track)</span>}
             </button>
           </div>
@@ -204,11 +194,7 @@ const SongLobby = () => {
         {/* Start Button */}
         <button
           onClick={handleStart}
-          className="w-full py-4 rounded-2xl text-lg font-bold transition-all duration-200 hover:scale-[1.01] active:scale-[0.99]"
-          style={{
-            background: "linear-gradient(135deg, #0ea5e9, #6366f1)",
-            boxShadow: "0 0 30px rgba(14,165,233,0.15), 0 0 60px rgba(99,102,241,0.08)",
-          }}
+          className="w-full py-4 rounded-2xl text-lg font-bold bg-sky-500/10 border border-sky-500/20 text-sky-200 hover:bg-sky-500/15 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99]"
         >
           Start Singing
         </button>
