@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import Navbar from "../components/Navbar";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { getTake, type SavedSong } from "../services/api";
 import type { NoteEvent } from "../utils/music";
@@ -201,9 +202,7 @@ const Feedback = () => {
       {/* Content */}
       <div className="relative z-10">
       {/* Header */}
-      <div className="flex items-center justify-between px-8 py-2.5 border-b border-white/[0.04]">
-        <span className="text-base font-extrabold tracking-tight text-white/80">Musicathon</span>
-      </div>
+      <Navbar />
 
       <div className="flex flex-col lg:flex-row min-h-[calc(100vh-44px)]">
         {/* LEFT PANEL */}
