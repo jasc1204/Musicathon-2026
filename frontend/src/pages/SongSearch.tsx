@@ -38,7 +38,7 @@ const SongSearch = () => {
   };
 
   const handleSelectTrack = (track: TrackResult & { album_cover?: string }) => {
-    navigate(`/sing/${track.track_id}`, {
+    navigate(`/lobby/${track.track_id}`, {
       state: {
         trackName: track.track_name,
         artistName: track.artist_name,
