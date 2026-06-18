@@ -3,6 +3,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Menu from "./pages/Menu";
 import MySongs from "./pages/MySongs";
+import SongLobby from "./pages/SongLobby";
 import SongPlaying from "./pages/SongPlaying";
 import SongSearch from "./pages/SongSearch";
 import Feedback from "./pages/Feedback";
@@ -15,6 +16,7 @@ function App() {
       <Route path="/menu" element={<Menu />} />
       <Route path="/my-songs" element={<MySongs />} />
       <Route path="/search" element={<SongSearch />} />
+      <Route path="/lobby/:trackId" element={<SongLobby />} />
       <Route path="/sing/:trackId" element={<SongPlaying />} />
       <Route path="/feedback/:trackId" element={<Feedback />} />
     </Routes>
