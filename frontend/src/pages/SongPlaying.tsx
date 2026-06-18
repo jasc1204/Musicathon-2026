@@ -3,9 +3,10 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Lyrics from "../components/Lyrics";
 import PitchTracker from "../components/PitchTracker";
 import usePitchAnalysis from "../hooks/usePitchAnalysis";
-import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadAudio, saveSong } from "../services/api";
+import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadAudio, saveSong, saveTake } from "../services/api";
 import { NoteEvent, LyricSegment, freqToCentsOffset, formatTime } from "../utils/music";
 import { analyzeVocals } from "../utils/analyzeVocals";
+import { scoreTake } from "../utils/scoreTake";
 import type { SavedSong } from "../services/api";
 
 interface RichSyncLine {
@@ -71,7 +72,7 @@ const SongPlaying = (): React.ReactElement => {
   const [lyricsError, setLyricsError] = useState("");
   const [audioSource, setAudioSource] = useState<string>("");
   const [noVocalsUrl, setNoVocalsUrl] = useState<string>("");
-  const [audioMode, setAudioMode] = useState<"full" | "instrumental">("full");
+  const [audioMode] = useState<"full" | "instrumental">((trackState as any)?.audioMode || "full");
   const [debugMode, setDebugMode] = useState(false);
 
   useEffect(() => {
@@ -296,22 +297,6 @@ const SongPlaying = (): React.ReactElement => {
     }
   };
 
-  const togglePlayback = async () => {
-    const audio = audioElementRef.current;
-    if (!audio) return;
-    if (audio.paused) {
-      try {
-        await audio.play();
-        setSongPlaying(true);
-      } catch {
-        setSongPlaying(false);
-      }
-    } else {
-      audio.pause();
-      setSongPlaying(false);
-    }
-  };
-
   const handleLoadedMetadata = () => {
     if (!audioElementRef.current) return;
     setDuration(audioElementRef.current.duration || 0);
@@ -338,6 +323,7 @@ const SongPlaying = (): React.ReactElement => {
   }, [songPlaying]);
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (songPlaying) return;
     const next = Number(e.target.value);
     setPlaybackTime(next);
     if (audioElementRef.current) audioElementRef.current.currentTime = next;
@@ -444,11 +430,25 @@ const SongPlaying = (): React.ReactElement => {
     return () => { stopDetection(); };
   }, [stopDetection]);
 
-  const handleSongEnded = () => {
+  const endTake = useCallback(() => {
     setSongPlaying(false);
     if (listening) {
       const records = pitchAnalysis.finalize();
       stopDetection();
+      const takeScore = scoreTake(records, targetNotes, lyricSegments, duration);
+      const trackIdNum = parseInt(trackId || "0", 10);
+      saveTake({
+        musixmatch_track_id: trackIdNum,
+        pitch_score: takeScore.pitch_score,
+        stability_score: takeScore.stability_score,
+        timing_score: takeScore.timing_score,
+        vibrato_pct: takeScore.vibrato_pct,
+        breath_gaps: takeScore.breath_gaps,
+        overall_score: takeScore.overall_score,
+        problem_spots: takeScore.problem_spots as any,
+        segment_scores: takeScore.segment_scores as any,
+        duration,
+      }).catch(e => console.error("Failed to save take:", e));
       navigate(`/feedback/${trackId}`, {
         state: {
           songTitle,
@@ -462,9 +462,15 @@ const SongPlaying = (): React.ReactElement => {
           centsHistory: pitchAnalysis.getCentsHistory(),
           duration,
           targetNotes,
+          takeScore,
+          lyricSegments,
         },
       });
     }
+  }, [listening, pitchAnalysis, stopDetection, targetNotes, lyricSegments, duration, trackId, songTitle, artistName, trackState, navigate]);
+
+  const handleSongEnded = () => {
+    endTake();
   };
 
   const currentTargetNote = targetNotes.length > 0
@@ -482,29 +488,45 @@ const SongPlaying = (): React.ReactElement => {
     }
   }, [currentTargetNote]);
 
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (pipelineStage !== "ready" || !audioSource || autoStarted.current) return;
+    autoStarted.current = true;
+    const audio = audioElementRef.current;
+    if (audio) {
+      audio.play().then(() => {
+        setSongPlaying(true);
+        startDetection();
+      }).catch(() => {
+        setSongPlaying(false);
+      });
+    }
+  }, [pipelineStage, audioSource]);
+
   const progressPercent = duration > 0 ? (playbackTime / duration) * 100 : 0;
 
   const isPipelineWorking = pipelineStage !== "idle" && pipelineStage !== "ready" && pipelineStage !== "error";
 
-  return (
+return (
     <div className="w-full h-screen bg-black flex flex-col overflow-hidden">
-<div
-          className="relative flex-shrink-0 px-6 pt-3 pb-2"
-          style={{ background: "linear-gradient(135deg, #02122b 0%, #0a1a3a 40%, #0f2847 70%, #0a1a3a 100%)" }}
-        >
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => { stopDetection(); navigate("/menu"); }}
-              className="text-white/40 hover:text-white/80 transition-colors"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M19 12H5m7-7l-7 7 7 7" />
-              </svg>
-            </button>
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight text-white">{songTitle}</h1>
-              <p className="text-xs text-white/40">{artistName}</p>
-            </div>
+      {/* Header */}
+      <div
+        className="relative flex-shrink-0 px-6 pt-3 pb-2"
+        style={{ background: "linear-gradient(135deg, #02122b 0%, #0a1a3a 40%, #0f2847 70%, #0a1a3a 100%)" }}
+      >
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => { if (listening) endTake(); navigate("/menu"); }}
+            className="text-white/40 hover:text-white/80 transition-colors"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M19 12H5m7-7l-7 7 7 7" />
+            </svg>
+          </button>
+          <div>
+            <h1 className="text-xl font-extrabold tracking-tight text-white">{songTitle}</h1>
+            <p className="text-xs text-white/40">{artistName}</p>
+          </div>
 
           {!audioSource && !isPipelineWorking && pipelineStage !== "error" && (
             <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-all duration-200 cursor-pointer">
@@ -530,98 +552,74 @@ const SongPlaying = (): React.ReactElement => {
           )}
 
           {isPipelineWorking && (
-             <div className="w-full space-y-2">
-               <div className="flex items-center gap-2">
-                 <div className="w-3 h-3 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
-                 <span className="text-xs text-sky-300">{pipelineProgress}</span>
-               </div>
-               <div className="w-full h-1.5 rounded-full bg-white/5 overflow-hidden">
-                 <div
-                   className="h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-300 transition-all duration-500"
-                   style={{ width: `${pipelinePercent}%` }}
-                 />
-               </div>
-             </div>
-           )}
+            <div className="w-full space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
+                <span className="text-xs text-sky-300">{pipelineProgress}</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-white/5 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-300 transition-all duration-500"
+                  style={{ width: `${pipelinePercent}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           {pipelineStage === "ready" && (
-            <>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2">
+              {listening && (
                 <button
-                  onClick={togglePlayback}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-sm font-semibold transition-all duration-200"
+                  onClick={endTake}
+                  className="flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 hover:bg-red-500/30 text-sm font-semibold transition-all duration-200"
                 >
-                  {songPlaying ? "⏸ Pause" : "▶ Play"}
+                  <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
+                  Finish Take
                 </button>
-
-                <button
-                  onClick={listening ? stopDetection : startDetection}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 ${
-                    listening
-                      ? "bg-red-500/20 border border-red-500/30 text-red-300 hover:bg-red-500/30"
-                      : "bg-green-500 hover:bg-green-400 text-white"
-                  }`}
-                >
-                  <span className={`w-2 h-2 rounded-full ${listening ? "bg-red-400 animate-pulse" : "bg-white"}`} />
-                  {listening ? "Stop Mic" : "Start Mic"}
-                </button>
-
-                {noVocalsUrl && (
-                  <button
-                    onClick={() => setAudioMode(audioMode === "full" ? "instrumental" : "full")}
-                    disabled={songPlaying}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all duration-200 disabled:opacity-30 disabled:cursor-not-allowed ${
-                      audioMode === "instrumental"
-                        ? "bg-purple-500/20 border border-purple-500/30 text-purple-300"
-                        : "bg-white/[0.05] border border-white/10 text-white/50 hover:text-white/80"
-                    }`}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-                    </svg>
-                    {audioMode === "instrumental" ? "Instrumental" : "Full Mix"}
-                  </button>
-                )}
-              </div>
-
-              <div className="flex-1 flex items-center gap-2">
-                <span className="text-xs text-white/40 w-10 text-right tabular-nums">{formatTime(playbackTime)}</span>
-                <div className="flex-1 relative">
-                  <input
-                    type="range"
-                    min="0"
-                    max={duration || 0}
-                    step="0.01"
-                    value={playbackTime}
-                    onChange={handleSeek}
-                    disabled={!duration}
-                    className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
-                    style={{
-                      background: `linear-gradient(to right, #0ea5e9 ${progressPercent}%, rgba(255,255,255,0.1) ${progressPercent}%)`,
-                    }}
-                  />
-                </div>
-                <span className="text-xs text-white/40 w-10 tabular-nums">{formatTime(duration)}</span>
-
-                {detectedNote && (
-                  <div className="flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-md bg-white/5 border border-white/10">
-                    <span className="text-sm font-bold font-mono text-sky-300">{detectedNote}</span>
-                    <span className={`text-[10px] font-mono tabular-nums ${
-                      Math.abs(centsOff) <= 25 ? "text-green-400" : Math.abs(centsOff) <= 50 ? "text-yellow-400" : "text-red-400"
-                    }`}>
-                      {centsOff > 0 ? "+" : ""}{centsOff}c
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {targetNotes.length > 0 && (
-                <span className="text-xs text-sky-400/60">{targetNotes.length} notes</span>
               )}
-            </>
+              {songPlaying && !listening && (
+                <span className="text-xs text-white/30 animate-pulse">Starting mic...</span>
+              )}
+              <span className="text-[10px] text-white/20">
+                {audioMode === "instrumental" && noVocalsUrl ? "Instrumental" : "Full Mix"}
+              </span>
+            </div>
           )}
-          </div>
         </div>
+
+        {pipelineStage === "ready" && (
+          <div className="flex-1 flex items-center gap-2 mt-1">
+            <span className="text-xs text-white/40 w-10 text-right tabular-nums">{formatTime(playbackTime)}</span>
+            <div className="flex-1 relative">
+              <input
+                type="range"
+                min="0"
+                max={duration || 0}
+                step="0.01"
+                value={playbackTime}
+                onChange={handleSeek}
+                disabled={!duration || songPlaying}
+                className={`w-full h-1.5 rounded-full appearance-none bg-white/10 ${songPlaying ? "pointer-events-none" : "cursor-pointer"} disabled:opacity-30 disabled:cursor-not-allowed`}
+                style={{
+                  background: `linear-gradient(to right, #0ea5e9 ${progressPercent}%, rgba(255,255,255,0.1) ${progressPercent}%)`,
+                }}
+              />
+            </div>
+            <span className="text-xs text-white/40 w-10 tabular-nums">{formatTime(duration)}</span>
+
+            {detectedNote && (
+              <div className="flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-md bg-white/5 border border-white/10">
+                <span className="text-sm font-bold font-mono text-sky-300">{detectedNote}</span>
+                <span className={`text-[10px] font-mono tabular-nums ${
+                  Math.abs(centsOff) <= 25 ? "text-green-400" : Math.abs(centsOff) <= 50 ? "text-yellow-400" : "text-red-400"
+                }`}>
+                  {centsOff > 0 ? "+" : ""}{centsOff}c
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {audioSource && (
         <audio
