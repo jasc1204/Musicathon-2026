@@ -1,4 +1,4 @@
-import ProfileBar from "../components/ProfileBar";
+import Navbar from "../components/Navbar";
 import { useState } from "react";
 import { searchSongs } from "../services/api";
 import { useNavigate } from "react-router-dom";
@@ -51,22 +51,8 @@ const SongSearch = () => {
   };
 
   return (
-    <div className="bg-black w-full min-h-screen text-white">
-      <div className="flex items-center justify-between px-8 py-3 border-b border-white/5">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate("/menu")}
-            className="flex items-center gap-1.5 text-sm text-white/40 hover:text-white/80 transition-colors"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M19 12H5m7-7l-7 7 7 7" />
-            </svg>
-            Back
-          </button>
-          <span className="text-lg font-extrabold tracking-tight text-white/90">Musicathon</span>
-        </div>
-        <ProfileBar />
-      </div>
+    <div className="bg-[#0a0a0f] w-full min-h-screen text-white">
+      <Navbar />
 
       <div className="px-8 pt-8 pb-20 max-w-4xl mx-auto">
         <h1 className="text-3xl font-extrabold tracking-tight mb-2">Search Songs</h1>
@@ -113,7 +99,7 @@ const SongSearch = () => {
 
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-bold text-white truncate">{track.track_name}</h3>
-                  <p className="text-sm text-white/45 truncate">{track.artist_name}</p>
+                  <p className="text-sm text-white/40 truncate">{track.artist_name}</p>
                   {track.album_name && (
                     <p className="text-xs text-white/25 mt-0.5">{track.album_name}</p>
                   )}
