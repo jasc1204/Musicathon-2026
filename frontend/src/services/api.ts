@@ -251,6 +251,9 @@ export interface TakeData {
   problem_spots: string;
   segment_scores: string;
   duration: number;
+  mic_recording_url?: string;
+  cents_history?: string;
+  target_notes?: string;
   created_at?: string;
 }
 
