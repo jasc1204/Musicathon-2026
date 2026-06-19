@@ -119,12 +119,35 @@ export async function analyzeVocals(audioUrl: string): Promise<NoteEvent[]> {
       window[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (BUFFER_SIZE - 1)));
     }
 
+    const sampleStride = Math.max(1, Math.floor(totalFrames / 200));
+    const sampledRms: number[] = [];
+    for (let s = 0; s < totalFrames; s += sampleStride) {
+      const off = s * hopSize;
+      if (off + BUFFER_SIZE > channelData.length) break;
+      let ssq = 0;
+      for (let i = 0; i < BUFFER_SIZE; i++) {
+        const v = (channelData[off + i] || 0) * window[i];
+        ssq += v * v;
+      }
+      sampledRms.push(Math.sqrt(ssq / BUFFER_SIZE));
+    }
+    sampledRms.sort((a, b) => a - b);
+    const medianRms = sampledRms.length > 0 ? sampledRms[Math.floor(sampledRms.length / 2)] : RMS_GATE;
+    const adaptiveGate = Math.max(RMS_GATE, 0.3 * medianRms);
+
     let lastNote: string | null = null;
     let lastFreq = 0;
     let lastNoteMidi: number | null = null;
     let silenceFrames = 0;
     let currentSegment: { note: string; start: number; end: number; freqs: number[] } | null = null;
     const segments: Array<{ note: string; start: number; end: number; freqs: number[] }> = [];
+
+    let candidateNote: string | null = null;
+    let candidateMidi: number | null = null;
+    let candidateCount = 0;
+    const CANDIDATE_FRAMES = 3;
+    const CANDIDATE_LARGE_SEMITONES = 5;
+    const CANDIDATE_LARGE_FRAMES = 5;
 
     const CLEAR_SILENCE = 18;
 
@@ -144,7 +167,7 @@ export async function analyzeVocals(audioUrl: string): Promise<NoteEvent[]> {
       const rms = Math.sqrt(sumSq / BUFFER_SIZE);
       const time = offset / sr;
 
-      if (rms < RMS_GATE) {
+      if (rms < adaptiveGate) {
         silenceFrames++;
         if (silenceFrames >= CLEAR_SILENCE && currentSegment) {
           currentSegment.end = time;
@@ -153,6 +176,9 @@ export async function analyzeVocals(audioUrl: string): Promise<NoteEvent[]> {
           lastNote = null;
           lastFreq = 0;
           lastNoteMidi = null;
+          candidateNote = null;
+          candidateMidi = null;
+          candidateCount = 0;
         }
         continue;
       }
@@ -173,20 +199,40 @@ export async function analyzeVocals(audioUrl: string): Promise<NoteEvent[]> {
       const detectedMidi = noteToMidi(detectedNote);
 
       if (detectedNote === lastNote) {
+        candidateNote = null;
+        candidateMidi = null;
+        candidateCount = 0;
         if (currentSegment) {
           currentSegment.end = time;
           currentSegment.freqs.push(freq);
+        } else if (candidateNote) {
+          currentSegment = { note: detectedNote, start: time, end: time, freqs: [freq] };
         }
         lastFreq = freq;
       } else {
-        if (currentSegment) {
-          currentSegment.end = time;
-          segments.push(currentSegment);
+        if (candidateNote === detectedNote) {
+          candidateCount++;
+        } else {
+          candidateNote = detectedNote;
+          candidateMidi = detectedMidi;
+          candidateCount = 1;
         }
-        currentSegment = { note: detectedNote, start: time, end: time, freqs: [freq] };
-        lastNote = detectedNote;
-        lastNoteMidi = detectedMidi;
-        lastFreq = freq;
+        const interval = lastNoteMidi !== null && candidateMidi !== null
+          ? Math.abs(candidateMidi - lastNoteMidi) : 0;
+        const required = interval >= CANDIDATE_LARGE_SEMITONES ? CANDIDATE_LARGE_FRAMES : CANDIDATE_FRAMES;
+        if (candidateCount >= required) {
+          if (currentSegment) {
+            currentSegment.end = time;
+            segments.push(currentSegment);
+          }
+          currentSegment = { note: detectedNote, start: time, end: time, freqs: [freq] };
+          lastNote = detectedNote;
+          lastNoteMidi = detectedMidi;
+          lastFreq = freq;
+          candidateNote = null;
+          candidateMidi = null;
+          candidateCount = 0;
+        }
       }
     }
 
@@ -195,11 +241,22 @@ export async function analyzeVocals(audioUrl: string): Promise<NoteEvent[]> {
       segments.push(currentSegment);
     }
 
-    const MIN_DURATION = 0.08;
+    const merged: Array<{ note: string; start: number; end: number; freqs: number[] }> = [];
+    for (const seg of segments) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.note === seg.note && seg.start - prev.end < 0.4) {
+        prev.end = seg.end;
+        prev.freqs = prev.freqs.concat(seg.freqs);
+      } else {
+        merged.push({ ...seg, freqs: [...seg.freqs] });
+      }
+    }
+
+    const MIN_DURATION = 0.15;
     const notes: NoteEvent[] = [];
     let lastEnd = 0;
 
-    for (const seg of segments) {
+    for (const seg of merged) {
       if (seg.end - seg.start < MIN_DURATION) continue;
       const start = Math.max(seg.start, lastEnd);
       notes.push({
