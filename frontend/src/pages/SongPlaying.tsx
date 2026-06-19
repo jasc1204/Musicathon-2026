@@ -47,6 +47,31 @@ const parseRichSync = (body: string): LyricSegment[] => {
   return segments;
 };
 
+interface CentsHistoryPoint {
+  time: number;
+  centsOff: number;
+  note: string;
+  targetNote: string;
+}
+
+function downsampleCentsHistory(history: CentsHistoryPoint[], hz = 10): CentsHistoryPoint[] {
+  if (history.length === 0) return [];
+  const interval = 1 / hz;
+  const result: CentsHistoryPoint[] = [];
+  let idx = 0;
+  for (let t = 0; t <= history[history.length - 1].time + interval; t += interval) {
+    let best = idx;
+    let bestDist = Infinity;
+    while (idx < history.length && history[idx].time <= t + interval) {
+      const d = Math.abs(history[idx].time - t);
+      if (d < bestDist) { bestDist = d; best = idx; }
+      idx++;
+    }
+    if (best < history.length) result.push(history[best]);
+  }
+  return result;
+}
+
 type PipelineStage = "idle" | "uploading" | "separating" | "analyzing" | "ready" | "error";
 
 const SongPlaying = (): React.ReactElement => {
@@ -89,6 +114,9 @@ const SongPlaying = (): React.ReactElement => {
   const [pipelineStage, setPipelineStage] = useState<PipelineStage>("idle");
   const [pipelineProgress, setPipelineProgress] = useState("");
   const [pipelinePercent, setPipelinePercent] = useState(0);
+  const [revealing, setRevealing] = useState(false);
+  const [micError, setMicError] = useState(false);
+  const revealTimerRef = useRef<number | null>(null);
 
   const [playbackTime, setPlaybackTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -103,6 +131,8 @@ const SongPlaying = (): React.ReactElement => {
   const playbackRafRef = useRef<number | null>(null);
   const currentTargetRef = useRef<NoteEvent | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const micChunksRef = useRef<Blob[]>([]);
 
   const latestPitchRef = useRef<{
     detectedNote: string | null;
@@ -340,6 +370,7 @@ const SongPlaying = (): React.ReactElement => {
     if (listening || audioCtxRef.current || streamRef.current) return;
     try {
       setListening(true);
+      setMicError(false);
       performanceStartTime.current = Date.now();
       pitchAnalysis.reset();
       const audioCtx = new AudioContext();
@@ -349,6 +380,20 @@ const SongPlaying = (): React.ReactElement => {
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       streamRef.current = stream;
+
+      micChunksRef.current = [];
+      if (typeof MediaRecorder !== "undefined") {
+        try {
+          const recorder = new MediaRecorder(stream);
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) micChunksRef.current.push(e.data);
+          };
+          recorder.start();
+          mediaRecorderRef.current = recorder;
+        } catch (e) {
+          console.warn("MediaRecorder not available, mic playback disabled:", e);
+        }
+      }
 
       await audioCtx.audioWorklet.addModule("/pitchProcessor.worklet.js");
 
@@ -399,6 +444,7 @@ const SongPlaying = (): React.ReactElement => {
       silentGain.connect(audioCtx.destination);
     } catch (err) {
       console.error("Microphone access denied:", err);
+      setMicError(true);
       stopDetection();
     }
   };
@@ -408,6 +454,12 @@ const SongPlaying = (): React.ReactElement => {
     if (pitchUiRafRef.current !== null) {
       cancelAnimationFrame(pitchUiRafRef.current);
       pitchUiRafRef.current = null;
+    }
+    if (mediaRecorderRef.current) {
+      if (mediaRecorderRef.current.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
+      mediaRecorderRef.current = null;
     }
     if (workletNodeRef.current) {
       workletNodeRef.current.disconnect();
@@ -430,25 +482,66 @@ const SongPlaying = (): React.ReactElement => {
     return () => { stopDetection(); };
   }, [stopDetection]);
 
-  const endTake = useCallback(() => {
+  const endTake = useCallback(async () => {
     setSongPlaying(false);
     if (listening) {
       const records = pitchAnalysis.finalize();
+      const centsHistory = pitchAnalysis.getCentsHistory() as CentsHistoryPoint[];
+
+      let micBlob: Blob | null = null;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+        micBlob = await new Promise<Blob | null>((resolve) => {
+          const recorder = mediaRecorderRef.current!;
+          const chunks = micChunksRef.current;
+          recorder.onstop = () => {
+            if (chunks.length > 0) {
+              resolve(new Blob(chunks, { type: "audio/webm" }));
+            } else {
+              resolve(null);
+            }
+          };
+          recorder.stop();
+        });
+      }
+
       stopDetection();
       const takeScore = scoreTake(records, targetNotes, lyricSegments, duration);
       const trackIdNum = parseInt(trackId || "0", 10);
-      saveTake({
-        musixmatch_track_id: trackIdNum,
-        pitch_score: takeScore.pitch_score,
-        stability_score: takeScore.stability_score,
-        timing_score: takeScore.timing_score,
-        vibrato_pct: takeScore.vibrato_pct,
-        breath_gaps: takeScore.breath_gaps,
-        overall_score: takeScore.overall_score,
-        problem_spots: takeScore.problem_spots as any,
-        segment_scores: takeScore.segment_scores as any,
-        duration,
-      }).catch(e => console.error("Failed to save take:", e));
+
+      let micRecordingUrl = "";
+      if (micBlob && micBlob.size > 0) {
+        try {
+          const micFile = new File([micBlob], `mic_${Date.now()}.webm`, { type: "audio/webm" });
+          const uploadResult = await uploadAudio(micFile);
+          micRecordingUrl = uploadResult.url;
+        } catch (e) {
+          console.error("Failed to upload mic recording:", e);
+        }
+      }
+
+      const downsampledHistory = downsampleCentsHistory(centsHistory, 10);
+
+      let savedTakeId: number | undefined;
+      try {
+        const result = await saveTake({
+          musixmatch_track_id: trackIdNum,
+          pitch_score: takeScore.pitch_score,
+          stability_score: takeScore.stability_score,
+          timing_score: takeScore.timing_score,
+          vibrato_pct: takeScore.vibrato_pct,
+          breath_gaps: takeScore.breath_gaps,
+          overall_score: takeScore.overall_score,
+          problem_spots: takeScore.problem_spots as any,
+          segment_scores: takeScore.segment_scores as any,
+          duration,
+          mic_recording_url: micRecordingUrl,
+          cents_history: JSON.stringify(downsampledHistory),
+          target_notes: JSON.stringify(targetNotes),
+        });
+        savedTakeId = result.id;
+      } catch (e) {
+        console.error("Failed to save take:", e);
+      }
       navigate(`/feedback/${trackId}`, {
         state: {
           songTitle,
@@ -458,16 +551,19 @@ const SongPlaying = (): React.ReactElement => {
           hasSubtitles: trackState?.hasSubtitles,
           hasRichsync: trackState?.hasRichsync,
           savedSong: trackState?.savedSong,
+          audioSource,
+          micRecordingUrl,
           pitchRecords: records,
-          centsHistory: pitchAnalysis.getCentsHistory(),
+          centsHistory,
           duration,
           targetNotes,
           takeScore,
+          takeId: savedTakeId,
           lyricSegments,
         },
       });
     }
-  }, [listening, pitchAnalysis, stopDetection, targetNotes, lyricSegments, duration, trackId, songTitle, artistName, trackState, navigate]);
+  }, [listening, pitchAnalysis, stopDetection, targetNotes, lyricSegments, duration, trackId, songTitle, artistName, trackState, navigate, audioSource]);
 
   const handleSongEnded = () => {
     endTake();
@@ -503,123 +599,189 @@ const SongPlaying = (): React.ReactElement => {
     }
   }, [pipelineStage, audioSource]);
 
+  useEffect(() => {
+    if (pipelineStage !== "ready") return;
+    setRevealing(true);
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = window.setTimeout(() => setRevealing(false), 900);
+    return () => {
+      if (revealTimerRef.current) { clearTimeout(revealTimerRef.current); revealTimerRef.current = null; }
+    };
+  }, [pipelineStage]);
+
   const progressPercent = duration > 0 ? (playbackTime / duration) * 100 : 0;
 
   const isPipelineWorking = pipelineStage !== "idle" && pipelineStage !== "ready" && pipelineStage !== "error";
 
 return (
-    <div className="w-full h-screen bg-black flex flex-col overflow-hidden">
+    <div className={`w-full h-screen bg-black flex flex-col overflow-hidden ${revealing ? "shadow-reveal" : ""}`}>
+      {/* Loading overlay — full screen, covers the half-built page during pipeline */}
+      {isPipelineWorking && (
+        <div className={`fixed inset-0 z-40 bg-[#04060a] flex flex-col items-center justify-center ${revealing ? "overlay-fade-out" : ""}`}>
+          <button
+            onClick={() => { if (listening) endTake(); navigate("/menu"); }}
+            className="absolute top-4 left-4 flex items-center gap-2 text-white/30 hover:text-white/60 text-xs font-semibold transition-colors"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M19 12H5m7-7l-7 7 7 7" />
+            </svg>
+            Back
+          </button>
+
+          <div className="text-center px-6 max-w-md">
+            <h2 className="text-2xl font-extrabold tracking-tight text-white mb-1">{songTitle}</h2>
+            <p className="text-sm text-white/40 mb-8">{artistName}</p>
+
+            {/* Equalizer bars — musical loading indicator */}
+            <div className="flex items-end justify-center gap-1.5 mb-8 h-8">
+              <div className="eq-bar" />
+              <div className="eq-bar" />
+              <div className="eq-bar" />
+              <div className="eq-bar" />
+              <div className="eq-bar" />
+              <div className="eq-bar" />
+              <div className="eq-bar" />
+            </div>
+
+            <p className="text-xs text-sky-200/70 mb-4 min-h-[1em]">{pipelineProgress}</p>
+
+            <div className="w-56 mx-auto h-1 rounded-full bg-white/[0.04] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-sky-600 via-sky-400 to-cyan-300 transition-all duration-500"
+                style={{ width: `${pipelinePercent}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Vignette — darkness recedes from center during reveal */}
+      {revealing && (
+        <div className="fixed inset-0 z-40 pointer-events-none vignette-contract" />
+      )}
+
       {/* Header */}
       <div
-        className="relative flex-shrink-0 px-6 pt-3 pb-2"
-        style={{ background: "linear-gradient(135deg, #02122b 0%, #0a1a3a 40%, #0f2847 70%, #0a1a3a 100%)" }}
+        className="relative flex-shrink-0 px-6 pt-2.5 pb-2.5 edge-b"
+        style={{ background: "linear-gradient(180deg, #061427 0%, #04101f 100%)" }}
       >
         <div className="flex items-center gap-3">
           <button
             onClick={() => { if (listening) endTake(); navigate("/menu"); }}
-            className="text-white/40 hover:text-white/80 transition-colors"
+            className="text-white/40 hover:text-white/90 hover:bg-white/5 rounded-md transition-colors p-1 -ml-1"
+            aria-label="Back"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M19 12H5m7-7l-7 7 7 7" />
             </svg>
           </button>
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-white">{songTitle}</h1>
-            <p className="text-xs text-white/40">{artistName}</p>
+          <div className="min-w-0">
+            <h1 className="text-xl font-extrabold tracking-tight text-white truncate">{songTitle}</h1>
+            <p className="text-xs text-white/40 truncate">{artistName}</p>
           </div>
 
-          {!audioSource && !isPipelineWorking && pipelineStage !== "error" && (
-            <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-all duration-200 cursor-pointer">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
-              Upload MP3
-              <input type="file" accept="audio/*" onChange={handleFileUpload} className="hidden" />
-            </label>
-          )}
-
-          {pipelineStage === "error" && (
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-red-300">{pipelineProgress}</span>
-              <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-900 hover:bg-sky-800 text-sm font-semibold transition-all duration-200 cursor-pointer">
+          <div className="ml-auto flex items-center gap-3">
+            {!audioSource && !isPipelineWorking && pipelineStage !== "error" && (
+              <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 hover:border-sky-400/35 text-sm font-semibold transition-all duration-200 cursor-pointer">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
                 </svg>
-                Retry
-                <input type="file" accept="audio/*" onChange={(e) => { setPipelineStage("idle"); setPipelineProgress(""); handleFileUpload(e); }} className="hidden" />
+                Upload MP3
+                <input type="file" accept="audio/*" onChange={handleFileUpload} className="hidden" />
               </label>
-            </div>
-          )}
+            )}
 
-          {isPipelineWorking && (
-            <div className="w-full space-y-2">
+            {pipelineStage === "error" && (
+              <div className="flex items-center gap-3">
+                <span className="text-sm text-red-300 truncate max-w-xs">{pipelineProgress}</span>
+                <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 hover:border-sky-400/35 text-sm font-semibold transition-all duration-200 cursor-pointer">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                  Retry
+                  <input type="file" accept="audio/*" onChange={(e) => { setPipelineStage("idle"); setPipelineProgress(""); handleFileUpload(e); }} className="hidden" />
+                </label>
+              </div>
+            )}
+
+            {isPipelineWorking && (
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-3 h-3 border-2 border-sky-400/70 border-t-transparent rounded-full animate-spin flex-shrink-0" />
+                <span className="text-xs text-sky-200/80 truncate max-w-[260px]">{pipelineProgress}</span>
+              </div>
+            )}
+
+            {pipelineStage === "ready" && (
               <div className="flex items-center gap-2">
-                <div className="w-3 h-3 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
-                <span className="text-xs text-sky-300">{pipelineProgress}</span>
-              </div>
-              <div className="w-full h-1.5 rounded-full bg-white/5 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-300 transition-all duration-500"
-                  style={{ width: `${pipelinePercent}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {pipelineStage === "ready" && (
-            <div className="flex items-center gap-2">
-              {listening && (
-                <button
-                  onClick={endTake}
-                  className="flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 hover:bg-red-500/30 text-sm font-semibold transition-all duration-200"
-                >
-                  <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
-                  Finish Take
-                </button>
-              )}
-              {songPlaying && !listening && (
-                <span className="text-xs text-white/30 animate-pulse">Starting mic...</span>
-              )}
-              <span className="text-[10px] text-white/20">
-                {audioMode === "instrumental" && noVocalsUrl ? "Instrumental" : "Full Mix"}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {pipelineStage === "ready" && (
-          <div className="flex-1 flex items-center gap-2 mt-1">
-            <span className="text-xs text-white/40 w-10 text-right tabular-nums">{formatTime(playbackTime)}</span>
-            <div className="flex-1 relative">
-              <input
-                type="range"
-                min="0"
-                max={duration || 0}
-                step="0.01"
-                value={playbackTime}
-                onChange={handleSeek}
-                disabled={!duration || songPlaying}
-                className={`w-full h-1.5 rounded-full appearance-none bg-white/10 ${songPlaying ? "pointer-events-none" : "cursor-pointer"} disabled:opacity-30 disabled:cursor-not-allowed`}
-                style={{
-                  background: `linear-gradient(to right, #0ea5e9 ${progressPercent}%, rgba(255,255,255,0.1) ${progressPercent}%)`,
-                }}
-              />
-            </div>
-            <span className="text-xs text-white/40 w-10 tabular-nums">{formatTime(duration)}</span>
-
-            {detectedNote && (
-              <div className="flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-md bg-white/5 border border-white/10">
-                <span className="text-sm font-bold font-mono text-sky-300">{detectedNote}</span>
-                <span className={`text-[10px] font-mono tabular-nums ${
-                  Math.abs(centsOff) <= 25 ? "text-green-400" : Math.abs(centsOff) <= 50 ? "text-yellow-400" : "text-red-400"
-                }`}>
-                  {centsOff > 0 ? "+" : ""}{centsOff}c
+                {listening && (
+                  <button
+                    onClick={endTake}
+                    className="flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/15 border border-red-500/25 text-red-300 hover:bg-red-500/25 hover:border-red-500/40 text-sm font-semibold transition-all duration-200"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
+                    Finish Take
+                  </button>
+                )}
+                {songPlaying && !listening && (
+                  <span className="text-xs text-white/30 animate-pulse">Starting mic...</span>
+                )}
+                <span className="text-[10px] text-white/25 uppercase tracking-wider">
+                  {audioMode === "instrumental" && noVocalsUrl ? "Instrumental" : "Full Mix"}
                 </span>
               </div>
             )}
           </div>
+        </div>
+
+        {/* Bar row: loading bar during pipeline, seek bar when ready */}
+        {(isPipelineWorking || pipelineStage === "ready") && (
+          <div className="flex items-center gap-2 mt-2">
+            {isPipelineWorking ? (
+              <div className="flex-1 h-1 rounded-full bg-white/[0.04] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-600 via-sky-400 to-cyan-300 transition-all duration-500"
+                  style={{ width: `${pipelinePercent}%` }}
+                />
+              </div>
+            ) : (
+              <>
+                <span className="text-[11px] text-white/35 w-10 text-right tabular-nums font-mono">{formatTime(playbackTime)}</span>
+                <div className="flex-1 relative">
+                  <input
+                    type="range"
+                    min="0"
+                    max={duration || 0}
+                    step="0.01"
+                    value={playbackTime}
+                    onChange={handleSeek}
+                    disabled={!duration || songPlaying}
+                    className={`seek-bar w-full h-1 rounded-full ${songPlaying ? "pointer-events-none" : "cursor-pointer"} disabled:opacity-40`}
+                    style={{
+                      background: `linear-gradient(to right, #0ea5e9 ${progressPercent}%, rgba(255,255,255,0.06) ${progressPercent}%)`,
+                    }}
+                  />
+                </div>
+                <span className="text-[11px] text-white/35 w-10 tabular-nums font-mono">{formatTime(duration)}</span>
+              </>
+            )}
+          </div>
         )}
       </div>
+
+      {micError && pipelineStage === "ready" && (
+        <div className="flex-shrink-0 px-6 py-2 bg-amber-500/10 border-b border-amber-500/15 flex items-center gap-3">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-amber-300 flex-shrink-0">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
+          </svg>
+          <span className="text-xs text-amber-200/90 flex-1">Microphone unavailable — pitch scoring is disabled for this take. Check your browser mic permissions.</span>
+          <button
+            onClick={() => { setMicError(false); startDetection(); }}
+            className="text-xs font-semibold text-amber-200 hover:text-white px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/20 transition-all"
+          >
+            Retry mic
+          </button>
+        </div>
+      )}
 
       {audioSource && (
         <audio
@@ -632,7 +794,7 @@ return (
         />
       )}
 
-      <div className="flex-1 flex gap-0 min-h-0 overflow-hidden">
+      <div className="flex-1 flex flex-col gap-2 min-h-0 overflow-hidden pt-2 px-3 pb-3">
         {!audioSource ? (
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center space-y-3">
@@ -648,25 +810,29 @@ return (
             <p className="text-red-400 text-sm">{lyricsError}</p>
           </div>
         ) : (
-          <div className="flex-1 flex flex-col min-h-0 overflow-y-auto pt-2 px-3 gap-2">
-            <Lyrics
-              segments={lyricSegments}
-              playbackTime={playbackTime}
-              loading={loadingLyrics}
-              error={lyricsError}
-              debug={debugMode}
-            />
+          <>
+            <div className="flex-shrink-0">
+              <Lyrics
+                segments={lyricSegments}
+                playbackTime={playbackTime}
+                loading={loadingLyrics}
+                error={lyricsError}
+                debug={debugMode}
+              />
+            </div>
 
             {targetNotes.length > 0 && (
-              <PitchTracker
-                targetNotes={targetNotes}
-                playbackTime={playbackTime}
-                detectedNote={detectedNote}
-                centsOff={centsOff}
-                currentTargetNote={currentTargetNote}
-              />
+              <div className="flex-1 min-h-0">
+                <PitchTracker
+                  targetNotes={targetNotes}
+                  playbackTime={playbackTime}
+                  detectedNote={detectedNote}
+                  centsOff={centsOff}
+                  currentTargetNote={currentTargetNote}
+                />
+              </div>
             )}
-          </div>
+          </>
         )}
       </div>
       {debugMode && (
