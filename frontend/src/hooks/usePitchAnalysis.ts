@@ -45,7 +45,7 @@ const usePitchAnalysis = () => {
       if (s.currentPitchRecord && s.currentPitchRecord.note === data.detectedNote) {
         s.currentPitchRecord.end = now;
         s.currentPitchRecord.cents_off = data.centsOff;
-        s.currentPitchRecord.vibrato = data.micVibrato;
+        s.currentPitchRecord.vibrato = s.currentPitchRecord.vibrato || data.micVibrato;
       } else {
         if (s.currentPitchRecord) {
           s.pitchHistory.push(s.currentPitchRecord);
