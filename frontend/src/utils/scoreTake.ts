@@ -102,41 +102,45 @@ function calcTimingScore(pitchRecords: PitchRecord[], targetNotes: NoteEvent[]):
 
 function findProblemSpots(
   pitchRecords: PitchRecord[],
-  _targetNotes: NoteEvent[],
+  targetNotes: NoteEvent[],
   segments: LyricSegment[],
 ): ProblemSpot[] {
   const spots: ProblemSpot[] = [];
   const badPitchThreshold = 50;
   const moderatePitchThreshold = 25;
-  const recentBadPitch: { time: number; text: string }[] = [];
+  const recentBadPitch: { time: number; text: string; cents: number }[] = [];
 
   for (const pr of pitchRecords) {
     if (Math.abs(pr.cents_off) > badPitchThreshold && pr.note) {
       const seg = segments.find(s => pr.start >= s.start - 0.5 && pr.start <= s.end + 0.5);
-      recentBadPitch.push({ time: pr.start, text: seg ? seg.text : "" });
+      recentBadPitch.push({ time: pr.start, text: seg ? seg.text : "", cents: pr.cents_off });
     }
   }
 
   if (recentBadPitch.length > 0) {
-    const groups: Array<{ startTime: number; endTime: number; text: string; count: number }> = [];
+    const groups: Array<{ startTime: number; endTime: number; text: string; count: number; centsVals: number[] }> = [];
     let groupStart = recentBadPitch[0];
     let groupEnd = recentBadPitch[0];
     let groupCount = 1;
+    let groupCents = [recentBadPitch[0].cents];
 
     for (let i = 1; i < recentBadPitch.length; i++) {
       if (recentBadPitch[i].time - groupEnd.time < 2) {
         groupEnd = recentBadPitch[i];
         groupCount++;
+        groupCents.push(recentBadPitch[i].cents);
       } else {
         groups.push({
           startTime: groupStart.time,
           endTime: groupEnd.time,
           text: groupStart.text,
           count: groupCount,
+          centsVals: groupCents,
         });
         groupStart = recentBadPitch[i];
         groupEnd = recentBadPitch[i];
         groupCount = 1;
+        groupCents = [recentBadPitch[i].cents];
       }
     }
     groups.push({
@@ -144,14 +148,20 @@ function findProblemSpots(
       endTime: groupEnd.time,
       text: groupStart.text,
       count: groupCount,
+      centsVals: groupCents,
     });
 
     for (const g of groups) {
+      const avgCents = g.centsVals.reduce((a, b) => a + b, 0) / g.centsVals.length;
+      const direction = avgCents > 0 ? "sharp" : "flat";
+      const target = targetNotes.find(n => n.start <= g.startTime + 0.3 && n.end >= g.startTime - 0.3);
+      const dur = Math.round(g.endTime - g.startTime);
+      const targetLabel = target ? ` of ${target.note}` : "";
       spots.push({
         time: g.startTime,
         type: "pitch",
         segment_text: g.text,
-        detail: `Off-pitch for ~${Math.round(g.endTime - g.startTime)}s (${g.count} notes)`,
+        detail: `${Math.abs(Math.round(avgCents))}¢ ${direction}${targetLabel} for ~${dur}s (${g.count} notes)`,
       });
     }
   }
@@ -230,8 +240,9 @@ export function scoreTake(
   const pitch_score = calcPitchScore(pitchRecords);
   const stability_score = calcStabilityScore(pitchRecords);
   const timing_score = calcTimingScore(pitchRecords, targetNotes);
-  const vibratoCount = pitchRecords.filter(r => r.vibrato).length;
-  const vibrato_pct = Math.round((vibratoCount / pitchRecords.length) * 100);
+  const totalDur = pitchRecords.reduce((sum, r) => sum + Math.max(0, r.end - r.start), 0);
+  const vibratoDur = pitchRecords.filter(r => r.vibrato).reduce((sum, r) => sum + Math.max(0, r.end - r.start), 0);
+  const vibrato_pct = totalDur > 0 ? Math.round((vibratoDur / totalDur) * 100) : 0;
   let breathGaps = 0;
   for (let i = 1; i < pitchRecords.length; i++) {
     if (pitchRecords[i].start - pitchRecords[i - 1].end > 1.5) breathGaps++;
