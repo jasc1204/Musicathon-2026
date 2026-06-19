@@ -151,21 +151,26 @@ class PitchProcessor extends AudioWorkletProcessor {
       }
     }
 
-    this.freqHistory = [...this.freqHistory.slice(-7), freq];
+    this.freqHistory = [...this.freqHistory.slice(-45), freq];
     let vibrato = false;
-    if (this.freqHistory.length >= 8) {
+    if (this.freqHistory.length >= 40) {
       const sorted = [...this.freqHistory].sort((a, b) => a - b);
-      const median = sorted[4];
-      const centered = this.freqHistory.map((f) => f - median);
-      let signChanges = 0;
-      for (let j = 1; j < centered.length; j++) {
-        if (
-          (centered[j] > 0 && centered[j - 1] < 0) ||
-          (centered[j] < 0 && centered[j - 1] > 0)
-        )
-          signChanges++;
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const minF = sorted[0];
+      const maxF = sorted[sorted.length - 1];
+      const depth = median > 0 ? (maxF - minF) / median : 0;
+      if (depth >= 0.015) {
+        const centered = this.freqHistory.map((f) => f - median);
+        let signChanges = 0;
+        for (let j = 1; j < centered.length; j++) {
+          if (
+            (centered[j] > 0 && centered[j - 1] < 0) ||
+            (centered[j] < 0 && centered[j - 1] > 0)
+          )
+            signChanges++;
+        }
+        vibrato = signChanges >= 4;
       }
-      vibrato = signChanges >= 3;
     }
 
     const lastNoteMidi = this.lastNote ? noteToMidi(this.lastNote) : rawMidi;
