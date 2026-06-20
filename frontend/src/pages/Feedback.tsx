@@ -3,9 +3,10 @@ import Navbar from "../components/Navbar";
 import PitchReplayLane, { type LaneMarker } from "../components/PitchReplayLane";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { getTake, listTakes, type SavedSong, type TakeData } from "../services/api";
-import type { NoteEvent } from "../utils/music";
+import { centsDescriptor, type NoteEvent } from "../utils/music";
 import type { TakeScore, ProblemSpot } from "../utils/scoreTake";
 import { getHighlights, getPitchTendency, getRangeCoverage, getProgressDelta } from "../utils/feedbackInsights";
+import { buildCoachInput, getCoachSummary, type CoachSummary } from "../utils/coachVoice";
 
 interface PitchRecord {
   note: string;
@@ -125,6 +126,7 @@ const Feedback = () => {
   const [loadedCentsHistory, setLoadedCentsHistory] = useState<CentsHistoryPoint[]>([]);
   const [loadedTargetNotes, setLoadedTargetNotes] = useState<NoteEvent[]>([]);
   const [allTakes, setAllTakes] = useState<TakeData[]>([]);
+  const [coach, setCoach] = useState<CoachSummary | null>(null);
 
   // Replay engine (single shared audio element + rAF)
   const [replay, setReplay] = useState<{ key: string; start: number; end: number } | null>(null);
@@ -300,6 +302,27 @@ const Feedback = () => {
     [allTakes, state.takeId, takeScore],
   );
 
+  // Build the coach's notes. Async so swapping in the Claude API later needs no UI change.
+  useEffect(() => {
+    if (noMicData || (!insights && segmentScores.length === 0)) {
+      setCoach(null);
+      return;
+    }
+    const input = buildCoachInput({
+      songTitle,
+      artistName,
+      take: takeScore,
+      durationSec: duration,
+      tendency: insights?.tendency ?? null,
+      range: insights?.range ?? null,
+      highlights: insights?.highlights ?? null,
+      topProblem: problemSpots[0] ?? null,
+    });
+    let cancelled = false;
+    getCoachSummary(input).then((c) => { if (!cancelled) setCoach(c); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [insights, takeScore, noMicData, songTitle, artistName, duration, problemSpots, segmentScores.length]);
+
   const timelineWindow = useMemo(() => {
     if (centsHistory.length > 0) {
       return { start: centsHistory[0].time, end: centsHistory[centsHistory.length - 1].time };
@@ -371,10 +394,10 @@ const Feedback = () => {
           <p className="text-sm text-white/40 mb-6">It may have been deleted or a network error occurred.</p>
           <div className="flex items-center justify-center gap-2">
             <button
-              onClick={() => navigate(`/lobby/${trackId}`, { state: { trackName: songTitle, artistName, albumCover: state.albumCover, savedSong: state.savedSong } })}
+              onClick={() => navigate(`/song/${trackId}`, { state: { trackName: songTitle, artistName, albumCover: state.albumCover, savedSong: state.savedSong } })}
               className="px-5 py-2.5 rounded-xl bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 text-sm font-semibold transition-all"
             >
-              Back to Lobby
+              Back to Song
             </button>
             <button
               onClick={() => navigate("/menu")}
@@ -523,7 +546,7 @@ const Feedback = () => {
             {/* Actions */}
             <div className="flex items-center gap-2 mt-auto pt-4 border-t border-white/[0.04]">
               <button
-                onClick={() => navigate(`/lobby/${trackId}`, {
+                onClick={() => navigate(`/song/${trackId}`, {
                   state: { trackName: songTitle, artistName, albumName: state.albumName, albumCover: state.albumCover, hasSubtitles: state.hasSubtitles, hasRichsync: state.hasRichsync, savedSong: state.savedSong },
                 })}
                 className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
@@ -544,6 +567,44 @@ const Feedback = () => {
         {/* RIGHT PANEL */}
         <div className="flex-1 p-6 lg:p-8">
           <audio ref={replayAudioRef} preload="auto" style={{ display: "none" }} />
+
+          {/* Coach's Notes */}
+          {coach && !noMicData && (
+            <div className="mb-6 rounded-2xl border border-sky-400/15 bg-gradient-to-br from-sky-500/[0.07] via-sky-500/[0.02] to-transparent p-5">
+              <div className="flex items-center gap-2 mb-2.5">
+                <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/20 flex items-center justify-center">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-sky-300">
+                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" />
+                  </svg>
+                </span>
+                <p className="text-[10px] uppercase tracking-[0.2em] text-sky-200/60 font-semibold">Coach's Notes</p>
+              </div>
+              <p className="text-[15px] font-bold text-white/90 leading-snug mb-2">{coach.headline}</p>
+              <p className="text-[13px] text-white/55 leading-relaxed mb-4">{coach.summary}</p>
+              <div className="rounded-xl bg-white/[0.04] border border-white/[0.06] p-3 flex items-start gap-3">
+                <span className="flex-shrink-0 text-[9px] font-bold uppercase tracking-wider text-sky-200/70 bg-sky-500/15 border border-sky-400/20 rounded-md px-2 py-1 mt-0.5">Try this</span>
+                <p className="text-[13px] text-white/70 leading-relaxed flex-1">{coach.drill}</p>
+              </div>
+              {insights?.highlights?.worstLine?.text && (
+                <button
+                  onClick={() => {
+                    const wl = insights.highlights!.worstLine!;
+                    if (replay?.key === "coach-focus") { stopReplay(); return; }
+                    startReplay("coach-focus", wl.start, wl.end);
+                  }}
+                  className="mt-3 inline-flex items-center gap-2 max-w-full text-[11px] text-white/45 hover:text-white/70 transition-colors"
+                >
+                  {replay?.key === "coach-focus" ? (
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" className="flex-shrink-0"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                  ) : (
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" className="flex-shrink-0"><polygon points="5,3 19,12 5,21" /></svg>
+                  )}
+                  <span className="truncate">Replay focus line: &ldquo;{insights.highlights.worstLine.text}&rdquo;</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Insights Row */}
           {insights && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
@@ -563,7 +624,10 @@ const Feedback = () => {
                     <span>Flat {insights.tendency.pctFlat}%</span>
                     <span>On {insights.tendency.pctOn}%</span>
                   </div>
-                  <p className="text-[10px] text-white/20 mt-1">Mean {insights.tendency.meanCents > 0 ? "+" : ""}{insights.tendency.meanCents}¢</p>
+                  <p className="text-[10px] text-white/30 mt-1">
+                    {Math.abs(insights.tendency.meanCents) <= 15 ? "Centered on the note" : `On average ${centsDescriptor(insights.tendency.meanCents)}`}
+                    <span className="text-white/15"> ({insights.tendency.meanCents > 0 ? "+" : ""}{insights.tendency.meanCents}¢)</span>
+                  </p>
                 </div>
               )}
 
