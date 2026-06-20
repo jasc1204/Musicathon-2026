@@ -7,6 +7,7 @@ import {
   type MxmTrack,
   type SearchSongsParams,
 } from "../services/api";
+import useSpotifyCover from "../hooks/useSpotifyCover";
 import { useNavigate } from "react-router-dom";
 
 // Blue / cyan / teal / amber album accents — never purple (project palette).
@@ -21,7 +22,7 @@ const ALBUM_COLORS: [string, string][] = [
   ["#7dd3fc", "#38bdf8"],
 ];
 
-type SyncFilter = "all" | "word" | "line" | "lyrics";
+type SyncFilter = "all" | "word" | "line";
 type TrendFilter = "top" | "hot" | "mxmweekly" | "mxmweekly_new";
 type SortKey = "relevance" | "rating" | "title" | "artist";
 type ViewMode = "grid" | "list";
@@ -30,7 +31,6 @@ const SYNC_OPTIONS: { key: SyncFilter; label: string }[] = [
   { key: "all", label: "Any" },
   { key: "word", label: "Word Sync" },
   { key: "line", label: "Line Sync" },
-  { key: "lyrics", label: "Lyrics Only" },
 ];
 
 const TREND_OPTIONS: { key: TrendFilter; label: string }[] = [
@@ -79,12 +79,6 @@ const FALLBACK_GENRES: { id: number; name: string }[] = [
   { id: 16, name: "Soundtrack" },
 ];
 
-const coverOf = (t: MxmTrack): string =>
-  t.album_coverart_500x500 ||
-  t.album_coverart_350x350 ||
-  t.album_coverart_100x100 ||
-  t.album_cover ||
-  "";
 
 const formatLength = (sec?: number): string => {
   if (!sec || sec <= 0) return "";
@@ -177,7 +171,6 @@ const SongSearch = () => {
     let t = [...results];
     if (syncFilter === "word") t = t.filter((x) => x.has_richsync === 1);
     else if (syncFilter === "line") t = t.filter((x) => x.has_subtitles === 1);
-    else if (syncFilter === "lyrics") t = t.filter((x) => x.has_lyrics === 1);
     if (explicitHide) t = t.filter((x) => x.explicit !== 1);
 
     if (sortBy === "rating")
@@ -195,7 +188,7 @@ const SongSearch = () => {
         trackName: track.track_name,
         artistName: track.artist_name,
         albumName: track.album_name,
-        albumCover: coverOf(track),
+        albumCover: "",
         hasSubtitles: track.has_subtitles === 1,
         hasRichsync: track.has_richsync === 1,
       },
@@ -218,7 +211,7 @@ const SongSearch = () => {
 
   const GridCard = ({ track }: { track: MxmTrack }) => {
     const [c1, c2] = colorForTrack(track.track_id);
-    const cover = coverOf(track);
+    const cover = useSpotifyCover(undefined, track.track_name, track.artist_name);
     const [broken, setBroken] = useState(false);
     const badge = syncBadge(track);
     const genreName = track.primary_genres?.music_genre_list?.[0]?.music_genre?.music_genre_name;
@@ -304,7 +297,7 @@ const SongSearch = () => {
 
   const ListCard = ({ track }: { track: MxmTrack }) => {
     const [c1, c2] = colorForTrack(track.track_id);
-    const cover = coverOf(track);
+    const cover = useSpotifyCover(undefined, track.track_name, track.artist_name);
     const [broken, setBroken] = useState(false);
     const badge = syncBadge(track);
     const genreName = track.primary_genres?.music_genre_list?.[0]?.music_genre?.music_genre_name;
@@ -399,28 +392,26 @@ const SongSearch = () => {
   );
 
   return (
-    <div className="bg-[#0a0a0f] w-full min-h-screen text-white">
-      <Navbar />
+    <div className="relative bg-[#0a0a0f] w-full min-h-screen text-white overflow-hidden">
+      {/* Ambient lighting behind the WHOLE page (not boxed inside the hero) so the
+          navbar, hero and results share one continuous glow. Orbs fade by their own
+          radial falloff — no clipping band — so nothing gets "caught off" at the
+          hero's bottom edge, and the wash carries on down the page. */}
+      <div className="pointer-events-none absolute inset-0 z-0">
+        <div className="absolute inset-x-0 top-0 h-[680px] bg-gradient-to-b from-sky-500/[0.09] via-cyan-500/[0.025] to-transparent" />
+        <div className="absolute -top-24 -right-10 w-[600px] h-[600px] rounded-full bg-sky-500/10 blur-[140px] orb-drift-a" />
+        <div className="absolute top-40 -left-20 w-[480px] h-[480px] rounded-full bg-blue-600/10 blur-[150px] orb-drift-b" />
+      </div>
 
-      {/* ---- Hero / search panel ---- */}
-      <div className="relative overflow-hidden border-b border-white/[0.04]">
-        <div className="absolute inset-0 bg-gradient-to-b from-sky-500/10 via-cyan-500/[0.03] to-transparent pointer-events-none" />
-        <div className="absolute -top-24 right-10 w-[520px] h-[520px] rounded-full bg-sky-500/10 blur-[120px] pointer-events-none orb-a" />
-        <div className="absolute -bottom-32 -left-10 w-[380px] h-[380px] rounded-full bg-cyan-500/10 blur-[120px] pointer-events-none orb-b" />
+      <div className="relative z-10">
+        <Navbar />
 
-        <div className="relative max-w-6xl mx-auto px-8 pt-8 pb-6">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-400/20 flex items-center justify-center">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" strokeWidth="2">
-                <path d="M9 18V5l12-2v13" />
-                <circle cx="6" cy="18" r="3" />
-                <circle cx="18" cy="16" r="3" />
-              </svg>
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-[0.25em] text-sky-300/60">Powered by Musixmatch</p>
-              <h1 className="text-2xl font-black tracking-tight leading-none">song listing</h1>
-            </div>
+        {/* ---- Hero / search panel ---- */}
+        <div className="relative border-b border-white/[0.04]">
+          <div className="relative max-w-6xl mx-auto px-8 pt-8 pb-6">
+          <div className="mb-5">
+            <p className="text-[10px] uppercase tracking-[0.25em] text-sky-300/60 mb-1.5">Powered by Musixmatch</p>
+            <h1 className="text-3xl font-black tracking-tight leading-none bg-gradient-to-r from-white via-sky-100 to-sky-300/80 bg-clip-text text-transparent">Search</h1>
           </div>
 
           {/* big keyword box */}
@@ -599,6 +590,7 @@ const SongSearch = () => {
             </p>
           </div>
         )}
+      </div>
       </div>
     </div>
   );
