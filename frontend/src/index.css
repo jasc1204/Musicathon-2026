@@ -12,11 +12,256 @@
   animation: vibrato-shake 0.15s ease-in-out infinite;
 }
 
+/* ---- Menu bar: side panels jump up + grow on hover. Uses the individual
+   `translate`/`scale` properties (not `transform`) so they compose with the
+   panels' skewX. Overshoot easing gives it a springy "jump". ---- */
+.menu-lift {
+  transition: translate 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+              filter 0.3s ease,
+              box-shadow 0.3s ease, border-color 0.3s ease, background 0.3s ease;
+}
+/* Lift + brighten on hover — intentionally NO scale. Scaling a skewed text
+   layer makes the browser GPU-upscale a rasterised texture mid-tween, which
+   is what made the panels go blurry for a moment. translate/filter never
+   touch the raster, so the text stays razor-sharp the whole way. */
+.menu-lift:hover {
+  translate: 0 -18px;
+  filter: brightness(1.07);
+}
+
+/* ---- Click the logo → a charge races outward from the circle and fills each
+   side panel's border like current through a cable, then dissipates. The
+   clip-path reveal grows from the inner edge (nearest the circle) to the outer
+   end, so it works at any panel width and rides the panels' skew/rounding. The
+   bright border line isn't clipped by the panels' overflow-hidden; the inset
+   glow rides along the inner side as it fills. ---- */
+@keyframes energy-fill-left {
+  0%   { clip-path: inset(0 0 0 100%); opacity: 0.9; }
+  65%  { clip-path: inset(0 0 0 0);    opacity: 1; }
+  100% { clip-path: inset(0 0 0 0);    opacity: 0; }
+}
+@keyframes energy-fill-right {
+  0%   { clip-path: inset(0 100% 0 0); opacity: 0.9; }
+  65%  { clip-path: inset(0 0 0 0);    opacity: 1; }
+  100% { clip-path: inset(0 0 0 0);    opacity: 0; }
+}
+.energy-trace {
+  box-shadow: 0 0 16px rgba(125, 211, 252, 0.8), inset 0 0 14px rgba(125, 211, 252, 0.45);
+  will-change: clip-path, opacity;
+}
+.energy-trace-left  { animation: energy-fill-left  2.0s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+.energy-trace-right { animation: energy-fill-right 2.0s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+
+/* ---- Menu logo badge: springs up on hover and overshoots back when the
+   pointer leaves; a quick press-dip makes every click bounce too. The
+   overshoot easing is what produces the spring on both grow and return. ---- */
+.menu-badge {
+  transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1),
+              filter 0.3s ease-out;
+  transition-delay: 0.06s;
+}
+.menu-badge:hover {
+  transform: scale(1.1);
+}
+.menu-badge:active {
+  transform: scale(0.93);
+  transition-duration: 0.13s;
+  transition-delay: 0s;
+}
+
+/* ---- Menu logo: circular audio waveform. Pill bars of varying height form a
+   fixed wave silhouette around the badge; the whole ring rotates so that wave
+   pattern ORBITS the circle (instead of bars pulsing in their own place). The
+   outer .menu-ring owns the hover swell, the inner .menu-ring-spin owns the
+   rotation — separate elements so the two transforms never collide. Replaces
+   the old osu! light-spikes. ---- */
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
+}
+/* Each bar's length breathes; a staggered phase (set inline) sends the
+   length-change travelling around the ring while the ring itself rotates. */
+@keyframes ring-bar-pulse {
+  0%, 100% { transform: scaleY(0.55); }
+  50%      { transform: scaleY(1); }
+}
+.menu-ring {
+  transition: filter 0.4s ease;
+}
+.menu-ring-spin {
+  position: absolute;
+  inset: 0;
+  animation: ring-spin 16s linear infinite;
+  will-change: transform;
+}
+/* Reactive: glow up on hover. We deliberately DON'T push the ring outward
+   here — during the badge's hover "jump" that flung the bars off the circle.
+   Letting them scale with the badge alone keeps them hugging the edge. */
+.menu-badge:hover .menu-ring {
+  filter: brightness(1.25) saturate(1.12);
+}
+.ring-bar-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+}
+.ring-bar {
+  position: absolute;
+  bottom: 0;
+  left: -7px;
+  width: 14px;
+  border-radius: 2px;
+  transform-origin: center bottom;
+  background: linear-gradient(to top, #38bdf8, #bae6fd);
+  box-shadow: 0 0 7px rgba(125, 211, 252, 0.6);
+  animation: ring-bar-pulse 1.8s ease-in-out infinite;
+}
+
+/* ---- Menu logo waveform: a flowing audio visualizer under the wordmark.
+   Each bar keeps a fixed height (the bars together form a centered bell
+   silhouette) and ripples its scaleY. Staggered negative delays send one
+   smooth wave travelling across; because every bar loops the same period
+   independently, it repeats forever with no seam. Transform/opacity only,
+   so it runs on the compositor — no layout or paint cost. ---- */
+@keyframes menu-wave {
+  0%, 100% { transform: scaleY(0.38); opacity: 0.72; }
+  50%      { transform: scaleY(1);    opacity: 1; }
+}
+.menu-wave-bar {
+  width: 4px;
+  border-radius: 999px;
+  transform-origin: center;
+  background: linear-gradient(to top, #bae6fd, #ffffff);
+  box-shadow: 0 0 5px rgba(255, 255, 255, 0.5), 0 0 11px rgba(186, 230, 253, 0.6);
+  animation: menu-wave 1.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes pitch-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(1); }
+  50% { opacity: 0.1; transform: scale(1.35); }
+}
+
+.pitch-pulse {
+  animation: pitch-pulse 1.6s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+/* Scale (C) reference lines — slow breathe so they read as
+   meaningful boundaries rather than ordinary gridlines. */
+@keyframes scale-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.scale-glow {
+  animation: scale-breathe 3.5s ease-in-out infinite;
+}
+
+/* Burning note effect — rapid irregular flicker on the outer
+   flame rects. Runs on the compositor, no filter cost. */
+@keyframes note-flicker {
+  0%   { opacity: 0.85; transform: scaleY(1); }
+  25%  { opacity: 0.55; transform: scaleY(0.92); }
+  50%  { opacity: 0.95; transform: scaleY(1.06); }
+  75%  { opacity: 0.65; transform: scaleY(0.96); }
+  100% { opacity: 0.85; transform: scaleY(1); }
+}
+
+.note-burn {
+  animation: note-flicker 110ms ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+@keyframes note-flicker-hot {
+  0%   { opacity: 0.95; transform: scaleY(1); }
+  30%  { opacity: 0.7;  transform: scaleY(0.9); }
+  60%  { opacity: 1;    transform: scaleY(1.1); }
+  100% { opacity: 0.9;  transform: scaleY(1); }
+}
+
+.note-burn-hot {
+  animation: note-flicker-hot 85ms ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+/* ---- Loading-screen equalizer bars ---- */
+@keyframes eq-bar {
+  0%, 100% { transform: scaleY(0.25); }
+  50%      { transform: scaleY(1); }
+}
+
+.eq-bar {
+  width: 3px;
+  height: 28px;
+  border-radius: 999px;
+  background: linear-gradient(to top, #0ea5e9, #7dd3fc);
+  transform-origin: bottom center;
+  animation: eq-bar 900ms ease-in-out infinite;
+}
+.eq-bar:nth-child(1) { animation-delay: 0ms;   animation-duration: 820ms; }
+.eq-bar:nth-child(2) { animation-delay: 120ms; animation-duration: 940ms; }
+.eq-bar:nth-child(3) { animation-delay: 60ms;  animation-duration: 1100ms; }
+.eq-bar:nth-child(4) { animation-delay: 200ms; animation-duration: 780ms; }
+.eq-bar:nth-child(5) { animation-delay: 80ms;  animation-duration: 1020ms; }
+.eq-bar:nth-child(6) { animation-delay: 240ms; animation-duration: 880ms; }
+.eq-bar:nth-child(7) { animation-delay: 40ms;  animation-duration: 960ms; }
+
+/* ---- "From the shadows" reveal ---- */
+@keyframes shadow-reveal {
+  0%   { opacity: 0; filter: blur(8px); transform: scale(0.98); }
+  100% { opacity: 1; filter: blur(0);   transform: scale(1); }
+}
+
+.shadow-reveal {
+  animation: shadow-reveal 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes overlay-fade-out {
+  0%   { opacity: 1; }
+  100% { opacity: 0; pointer-events: none; }
+}
+
+.overlay-fade-out {
+  animation: overlay-fade-out 500ms ease-out both;
+}
+
+@keyframes vignette-contract {
+  0%   { opacity: 1; }
+  100% { opacity: 0; pointer-events: none; }
+}
+
+.vignette-contract {
+  background: radial-gradient(circle at center, transparent 0%, #04060a 75%, #04060a 100%);
+  animation: vignette-contract 700ms ease-out both;
+}
+
+@keyframes cover-breathe {
+  0%, 100% { opacity: 0.6; }
+  50%      { opacity: 1; }
+}
+
+.cover-breathe {
+  animation: cover-breathe 2.4s ease-in-out infinite;
+}
+
 html, body, #root {
   margin: 0;
   padding: 0;
   height: 100%;
   box-sizing: border-box;
+}
+
+body {
+  background: #000;
+  color: #fff;
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 ::-webkit-scrollbar {
@@ -25,20 +270,93 @@ html, body, #root {
 }
 
 ::-webkit-scrollbar-track {
-  background: #1a1a1a;
-  border-radius: 4px;
+  background: #0a0a0a;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #555;
-  border-radius: 4px;
+  background: #2a2a2a;
+  border-radius: 999px;
+  border: 2px solid #0a0a0a;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #888;
+  background: #3a3a3a;
 }
 
 * {
-  scrollbar-width: auto;
-  scrollbar-color: #555 #1a1a1a;
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a2a #0a0a0a;
+}
+
+/* Seek bar — replaces the default ugly range thumb with a small
+   sky accent dot that matches the design language. */
+input[type="range"].seek-bar {
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+}
+
+input[type="range"].seek-bar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #7dd3fc;
+  border: 2px solid #0a1a3a;
+  box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.3), 0 0 8px rgba(56, 189, 248, 0.4);
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+input[type="range"].seek-bar::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.5), 0 0 12px rgba(56, 189, 248, 0.6);
+}
+
+input[type="range"].seek-bar::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #7dd3fc;
+  border: 2px solid #0a1a3a;
+  box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.3), 0 0 8px rgba(56, 189, 248, 0.4);
+  cursor: pointer;
+}
+
+input[type="range"].seek-bar:disabled::-webkit-slider-thumb {
+  background: #475569;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* ---- Library page: slow-drifting ambient orbs so the backdrop breathes
+   instead of sitting as flat black, + a staggered card entrance reveal. ---- */
+@keyframes orb-drift-a {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50%      { transform: translate(36px, 28px) scale(1.08); }
+}
+@keyframes orb-drift-b {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50%      { transform: translate(-28px, -22px) scale(1.1); }
+}
+.orb-drift-a { animation: orb-drift-a 15s ease-in-out infinite; will-change: transform; }
+.orb-drift-b { animation: orb-drift-b 19s ease-in-out infinite; will-change: transform; }
+
+@keyframes lib-card-in {
+  0%   { opacity: 0; transform: translateY(14px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.lib-card-in {
+  animation: lib-card-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle inner depth for dark panels */
+.panel-inset {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04), inset 0 0 40px 0 rgba(0, 0, 0, 0.4);
+}
+
+/* Hairline edge for headers */
+.edge-b {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
