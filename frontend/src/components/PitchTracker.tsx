@@ -16,15 +16,14 @@ const PIXELS_PER_SECOND = 140;
 const NOTE_MIN_WIDTH = 6;
 const RANGE_BUFFER = 2;
 const FIXED_HEIGHT = 320;
-const RANGE_LOOKAHEAD = 5;
+// Look-ahead must cover the full visible width to the right of the cursor
+// (≈ (WIDTH - CURSOR_X) / PIXELS_PER_SECOND ≈ 6.3s) so every on-screen note
+// is included in the vertical-range calc and gets its true pitch row.
+const RANGE_LOOKAHEAD = 7;
 const RANGE_LOOKBACK = 8;
 const RANGE_LERP = 0.08;
 
 const DEFAULT_NOTE_Y = FIXED_HEIGHT / 2;
-
-function noteToY(noteName: string, map: Map<string, number>): number {
-  return map.get(noteName) ?? DEFAULT_NOTE_Y;
-}
 
 const areEqual = (prev: PitchTrackerProps, next: PitchTrackerProps): boolean =>
   prev.playbackTime === next.playbackTime &&
@@ -105,11 +104,9 @@ const PitchTracker = memo(({
       const y = yMap.get(note);
       if (y === undefined) return null;
       const isC = note.startsWith("C") && !note.includes("#");
-      const isE = note === "E3" || note === "E4" || note === "E5" || note === "E2";
-      const isF = note === "F3" || note === "F4" || note === "F5" || note === "F2";
       const isNatural = !note.includes("#");
-      return { note, y, isC, isHalfStep: note.includes("#"), isNatural, isE, isF };
-    }).filter(Boolean) as Array<{ note: string; y: number; isC: boolean; isHalfStep: boolean; isNatural: boolean; isE: boolean; isF: boolean }>;
+      return { note, y, isC, isHalfStep: note.includes("#"), isNatural };
+    }).filter(Boolean) as Array<{ note: string; y: number; isC: boolean; isHalfStep: boolean; isNatural: boolean }>;
   }, [visibleRows, yMap]);
 
   const displayItems = useMemo(() => {
@@ -128,8 +125,18 @@ const PitchTracker = memo(({
       const noteEnd = Number(note.end);
       const x = CURSOR_X + (noteStart - playbackTime) * PIXELS_PER_SECOND;
       const width = Math.max(NOTE_MIN_WIDTH, (noteEnd - noteStart) * PIXELS_PER_SECOND);
-      const y = noteToY(note.note, yMap);
       if (x + width < 0 || x > PITCH_TRACKER_WIDTH) continue;
+      // Place the note at its pitch row. If it falls outside the current
+      // vertical window, clamp it to the nearest edge so it slides in from
+      // the correct direction instead of stacking up in the lane's center.
+      let y = yMap.get(note.note);
+      if (y === undefined) {
+        const idx = NOTE_ROWS.indexOf(note.note);
+        const topIdx = NOTE_ROWS.indexOf(visibleRows[0]);
+        const topY = yMap.get(visibleRows[0]) ?? DEFAULT_NOTE_Y;
+        const bottomY = yMap.get(visibleRows[visibleRows.length - 1]) ?? DEFAULT_NOTE_Y;
+        y = idx !== -1 && idx < topIdx ? topY : bottomY;
+      }
       const isCurrent = currentTargetNote !== null && currentTargetNote.start === noteStart && currentTargetNote.end === noteEnd && currentTargetNote.note === note.note;
       const isPast = playbackTime >= noteEnd;
       let burnTier: "hot" | "burn" | null = null;
@@ -140,21 +147,51 @@ const PitchTracker = memo(({
       items.push({ note, x, width, y, isCurrent, isPast, burnTier });
     }
     return items;
-  }, [targetNotes, playbackTime, currentTargetNote, yMap, detectedNote, centsOff]);
+  }, [targetNotes, playbackTime, currentTargetNote, yMap, visibleRows, detectedNote, centsOff]);
 
   return (
-    <div className="relative w-full h-full overflow-hidden rounded-xl border border-white/[0.07] panel-inset"
-      style={{ background: "linear-gradient(180deg, rgba(8,18,33,0.45) 0%, rgba(2,6,12,0.7) 100%)" }}
+    <div className="relative w-full h-full overflow-hidden rounded-2xl border border-sky-400/[0.12] panel-inset"
+      style={{ background: "linear-gradient(180deg, rgba(10,22,40,0.6) 0%, rgba(2,6,12,0.82) 100%)" }}
     >
-      <div className="absolute bottom-2 right-3 text-[9px] font-mono uppercase tracking-[0.22em] text-white/10 pointer-events-none z-10 select-none">
+      {/* Header chip */}
+      <div className="absolute top-2.5 left-3 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/10 border border-sky-400/20 text-[9px] font-bold uppercase tracking-[0.22em] text-sky-200/80 pointer-events-none select-none">
+        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
         Key Notes
       </div>
+
+      {/* Live target readout */}
+      {currentTargetNote && (
+        <div className="absolute top-2.5 right-3 z-10 flex items-center gap-2 pointer-events-none select-none">
+          <span className="text-[9px] uppercase tracking-[0.2em] text-white/30 font-semibold">Target</span>
+          <span className="px-2 py-0.5 rounded-md bg-sky-400/15 border border-sky-300/30 text-sky-100 text-xs font-bold font-mono tabular-nums">{currentTargetNote.note}</span>
+        </div>
+      )}
+
       <svg
         viewBox={`0 0 ${PITCH_TRACKER_WIDTH} ${FIXED_HEIGHT}`}
         className="w-full h-full"
         style={{ display: "block" }}
         preserveAspectRatio="xMidYMid meet"
       >
+        <defs>
+          <linearGradient id="ktLeftFade" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor="#05090f" stopOpacity="0.95" />
+            <stop offset="1" stopColor="#05090f" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="ktRightFade" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor="#05090f" stopOpacity="0" />
+            <stop offset="1" stopColor="#05090f" stopOpacity="0.85" />
+          </linearGradient>
+          <linearGradient id="ktCursor" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="rgba(125,211,252,0)" />
+            <stop offset="0.5" stopColor="rgba(125,211,252,0.55)" />
+            <stop offset="1" stopColor="rgba(125,211,252,0)" />
+          </linearGradient>
+        </defs>
+
+        {/* "Now" cursor band — faint highlight column under the playhead */}
+        <rect x={CURSOR_X - 16} y={0} width={32} height={FIXED_HEIGHT} fill="rgba(125,211,252,0.035)" />
+
         {/* Semitone reference lines — like a piano roll.
             C rows get a stacked glow (faint wide halo + bright core)
             and a slow breathe so they read as scale boundaries.
@@ -262,12 +299,30 @@ const PitchTracker = memo(({
           );
         })}
 
-        <line
-          x1={CURSOR_X} y1={0} x2={CURSOR_X} y2={FIXED_HEIGHT}
-          stroke="rgba(125,211,252,0.25)" strokeWidth={1}
-        />
-        <circle cx={CURSOR_X} cy={0} r={2} fill="rgba(125,211,252,0.4)" />
-        <circle cx={CURSOR_X} cy={FIXED_HEIGHT} r={2} fill="rgba(125,211,252,0.4)" />
+        {/* Edge fades — notes dissolve as they enter from the right and
+            exit to the left, instead of popping at the borders. */}
+        <rect x={0} y={0} width={95} height={FIXED_HEIGHT} fill="url(#ktLeftFade)" />
+        <rect x={PITCH_TRACKER_WIDTH - 80} y={0} width={80} height={FIXED_HEIGHT} fill="url(#ktRightFade)" />
+
+        {/* Left-axis note labels (naturals), drawn over the left fade */}
+        {gridLines.filter((g) => g.isNatural).map((g) => (
+          <text
+            key={`lbl-${g.note}`}
+            x={10}
+            y={g.y + 3}
+            fill={g.isC ? "rgba(186,230,253,0.7)" : "rgba(186,230,253,0.26)"}
+            fontSize={g.isC ? 9 : 8}
+            fontFamily="monospace"
+            fontWeight={g.isC ? "bold" : "normal"}
+          >
+            {g.note}
+          </text>
+        ))}
+
+        {/* Playhead cursor — soft gradient line with end caps */}
+        <rect x={CURSOR_X - 1} y={0} width={2} height={FIXED_HEIGHT} fill="url(#ktCursor)" />
+        <circle cx={CURSOR_X} cy={4} r={2.5} fill="rgba(125,211,252,0.55)" />
+        <circle cx={CURSOR_X} cy={FIXED_HEIGHT - 4} r={2.5} fill="rgba(125,211,252,0.55)" />
 
         {detectedY !== null && (() => {
           const absOff = Math.abs(centsOff);
