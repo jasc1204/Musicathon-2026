@@ -2,6 +2,51 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { listSongs, deleteSong, SavedSong } from "../services/api";
+import useSpotifyCover from "../hooks/useSpotifyCover";
+
+const SongCard = ({ song, onOpen, onDelete }: { song: SavedSong; onOpen: () => void; onDelete: (e: React.MouseEvent) => void }) => {
+  const cover = useSpotifyCover(song.album_cover, song.track_name, song.artist_name);
+  return (
+    <div
+      onClick={onOpen}
+      className="group relative rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.055] hover:border-white/10 p-4 cursor-pointer transition-all duration-300"
+    >
+      <div className="flex items-start gap-4">
+        <div className="w-16 h-16 rounded-lg bg-gradient-to-br from-sky-500/20 to-blue-500/20 flex items-center justify-center shrink-0 overflow-hidden">
+          {cover ? (
+            <img src={cover} alt="" className="w-full h-full object-cover" />
+          ) : (
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-sky-300/60">
+              <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
+            </svg>
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <h3 className="text-white font-semibold truncate">{song.track_name}</h3>
+          <p className="text-white/40 text-sm truncate">{song.artist_name}</p>
+          <div className="flex items-center gap-2 mt-2">
+            {song.has_richsync ? (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/20">Word-by-word</span>
+            ) : song.has_subtitles ? (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">Line synced</span>
+            ) : (
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.04] text-white/40 border border-white/10">Plain lyrics</span>
+            )}
+          </div>
+        </div>
+        <button
+          onClick={onDelete}
+          className="opacity-0 group-hover:opacity-100 text-white/30 hover:text-red-400 transition-all p-1"
+          title="Remove song"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+};
 
 const MySongs = () => {
   const navigate = useNavigate();
@@ -62,9 +107,10 @@ const MySongs = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {songs.map((song) => (
-            <div
+            <SongCard
               key={song.id}
-              onClick={() => navigate(`/lobby/${song.musixmatch_track_id}`, {
+              song={song}
+              onOpen={() => navigate(`/song/${song.musixmatch_track_id}`, {
                 state: {
                   trackName: song.track_name,
                   artistName: song.artist_name,
@@ -75,54 +121,8 @@ const MySongs = () => {
                   savedSong: song,
                 },
               })}
-              className="group relative rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.055] hover:border-white/10 p-4 cursor-pointer transition-all duration-300"
-            >
-              <div className="flex items-start gap-4">
-                <div className="w-16 h-16 rounded-lg bg-gradient-to-br from-sky-500/20 to-purple-500/20 flex items-center justify-center shrink-0 overflow-hidden">
-                  {song.album_cover ? (
-                    <img src={song.album_cover} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-sky-300/60">
-                      <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-                    </svg>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-white font-semibold truncate">{song.track_name}</h3>
-                  <p className="text-white/40 text-sm truncate">{song.artist_name}</p>
-                  <div className="flex items-center gap-2 mt-2">
-                    {song.audio_url && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/10 text-green-400 border border-green-500/20">
-                        Audio
-                      </span>
-                    )}
-                    {song.lead_vocals_url && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                        Vocals
-                      </span>
-                    )}
-                    {song.has_richsync ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/20">
-                        Word Synced
-                      </span>
-                    ) : song.has_subtitles ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/20">
-                        Line Synced
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <button
-                  onClick={(e) => handleDelete(song.musixmatch_track_id, e)}
-                  className="opacity-0 group-hover:opacity-100 text-white/30 hover:text-red-400 transition-all p-1"
-                  title="Remove song"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                  </svg>
-                </button>
-              </div>
-            </div>
+              onDelete={(e) => handleDelete(song.musixmatch_track_id, e)}
+            />
           ))}
         </div>
       </div>
