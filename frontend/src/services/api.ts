@@ -16,25 +16,58 @@ export interface SearchSongsParams {
   q: string;
   page?: number;
   page_size?: number;
+  f_has_richsync?: string;
+  f_has_subtitle?: string;
+  f_has_lyrics?: string;
+  s_track_rating?: string;
+  f_lyrics_language?: string;
+  f_music_genre_id?: string;
+  q_artist?: string;
+  q_lyrics?: string;
+}
+
+export interface MxmTrack {
+  track_id: number;
+  track_name: string;
+  artist_name: string;
+  album_name: string;
+  album_cover?: string;
+  album_coverart_100x100?: string;
+  album_coverart_350x350?: string;
+  album_coverart_500x500?: string;
+  track_share_url?: string;
+  commontrack_id: number;
+  has_lyrics: number;
+  has_subtitles: number;
+  has_richsync: number;
+  track_rating?: number;
+  track_length?: number;
+  explicit?: number;
+  primary_genres?: {
+    music_genre_list: Array<{
+      music_genre: { music_genre_id: number; music_genre_name: string };
+    }>;
+  };
 }
 
 export const searchSongs = (params: SearchSongsParams) =>
-  fetchApi<{
-    track_list: Array<{
-      track: {
-        track_id: number;
-        track_name: string;
-        artist_name: string;
-        album_name: string;
-        album_cover?: string;
-        track_share_url: string;
-        commontrack_id: number;
-        has_lyrics: number;
-        has_subtitles: number;
-        has_richsync: number;
-      };
-    }>;
-  }>(`/musixmatch/search?${new URLSearchParams(params as unknown as Record<string, string>)}`);
+  fetchApi<{ track_list: Array<{ track: MxmTrack }> }>(
+    `/musixmatch/search?${new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(params).filter(([, v]) => v !== undefined && v !== "")
+      ) as Record<string, string>
+    )}`
+  );
+
+export interface MusicGenre {
+  music_genre_id: number;
+  music_genre_name: string;
+}
+
+export const getGenres = () =>
+  fetchApi<{ music_genre_list: Array<{ music_genre: MusicGenre }> }>(
+    "/musixmatch/genres"
+  );
 
 export const getLyrics = (trackId: number) =>
   fetchApi<{
@@ -80,6 +113,41 @@ export const getRichSync = (trackId: number) =>
       language: string;
     };
   }>(`/musixmatch/richsync?track_id=${trackId}`);
+
+export interface ChartTrackParams {
+  country?: string;
+  chart_name?: "top" | "hot" | "mxmweekly" | "mxmweekly_new";
+  page?: number;
+  page_size?: number;
+}
+
+export const getChartTracks = (params: ChartTrackParams = {}) =>
+  fetchApi<{
+    track_list: Array<{
+      track: {
+        track_id: number;
+        track_name: string;
+        artist_name: string;
+        album_name: string;
+        track_rating: number;
+        track_length: number;
+        explicit: number;
+        has_lyrics: number;
+        has_subtitles: number;
+        has_richsync: number;
+        primary_genres: {
+          music_genre_list: Array<{
+            music_genre: {
+              music_genre_id: number;
+              music_genre_name: string;
+            };
+          }>;
+        };
+        track_spotify_id?: string;
+        commontrack_id: number;
+      };
+    }>;
+  }>(`/musixmatch/chart?${new URLSearchParams(params as unknown as Record<string, string>)}`);
 
 export const uploadAudio = async (file: File) => {
   const formData = new FormData();
