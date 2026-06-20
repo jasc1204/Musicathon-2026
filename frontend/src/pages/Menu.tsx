@@ -1,8 +1,40 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ProfileBar from "../components/ProfileBar";
+import SettingsModal from "../components/SettingsModal";
+
+// Symmetric bell silhouette for the logo waveform (matches a centred audio
+// pulse — tallest in the middle, tapering out). Values are 0–1 of max height.
+const WAVE_HEIGHTS = [
+  0.30, 0.42, 0.34, 0.52, 0.46, 0.64, 0.74, 0.58, 0.86, 0.78, 1.0,
+  0.78, 0.86, 0.58, 0.74, 0.64, 0.46, 0.52, 0.34, 0.42, 0.30,
+];
+const WAVE_MAX_PX = 42;
+
+// Circular waveform around the badge: bars radiate outward from this radius,
+// and the whole ring spins (see .menu-ring-spin) so the wave pattern orbits.
+const RING_BARS = 60;
+const RING_RADIUS = 148;
+const RING_MIN_PX = 9;
+const RING_MAX_PX = 22;
+// Length-pulse phase spread = 2 wavelengths × the 1.8s pulse (see index.css),
+// so the travelling length-change wraps the ring seamlessly.
+const RING_PULSE_SPAN = 3.6;
+// Fixed wave silhouette = sum of a few harmonics so it reads as a musical
+// waveform, not uniform teeth. Integer frequencies keep it seamless where the
+// ring closes, so there's no visible joint as it rotates.
+const RING_HEIGHTS = Array.from({ length: RING_BARS }, (_, i) => {
+  const t = (i / RING_BARS) * Math.PI * 2;
+  const v =
+    Math.sin(t * 3) * 0.5 + Math.sin(t * 5 + 1.3) * 0.3 + Math.sin(t * 8 + 2.1) * 0.2;
+  return 0.5 + 0.5 * v;
+});
 
 const Menu = () => {
   const navigate = useNavigate();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Bumped on each logo click to (re)fire the border "charge" on the side panels.
+  const [pulse, setPulse] = useState(0);
 
   const steps = [
     { num: "1", label: "Search", color: "#7dd3fc", desc: "Find any song — Musixmatch gives you synced lyrics and track info instantly." },
@@ -24,10 +56,22 @@ const Menu = () => {
         <div className="absolute inset-0" style={{ background: "radial-gradient(75% 75% at 50% 48%, transparent 55%, #06070c 100%)" }} />
       </div>
 
-      {/* Minimal top bar — just the profile; brand + nav live in the menu bar below */}
-      <div className="relative z-20 flex items-center justify-end px-8 py-3">
+      {/* Minimal top bar — settings + profile; brand + nav live in the bar below */}
+      <div className="relative z-20 flex items-center justify-end gap-1 px-8 py-3">
+        <button
+          onClick={() => setSettingsOpen(true)}
+          className="p-2 rounded-lg text-white/40 hover:text-white/80 hover:bg-white/5 transition-colors"
+          aria-label="Settings"
+          title="Settings"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
         <ProfileBar />
       </div>
+
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <div className="relative z-10 max-w-5xl mx-auto px-8 pt-10 pb-20">
         {/* osu!-style central menu bar — vertically centered focal point */}
@@ -47,38 +91,62 @@ const Menu = () => {
               <div className="relative z-10 h-full flex items-center justify-center pr-36 pl-8 [transform:skewX(9deg)]">
                 <h3 className="text-[30px] font-black text-white tracking-tight leading-none drop-shadow-[0_1px_8px_rgba(180,210,255,0.4)]">My Songs</h3>
               </div>
+              {/* energy charge — fills the border from the inner (circle) edge outward */}
+              {pulse > 0 && (
+                <div
+                  key={pulse}
+                  className="energy-trace energy-trace-left absolute inset-0 rounded-l-[2.25rem] border-4 border-r-0 pointer-events-none z-20"
+                  style={{ borderColor: "#dff1ff" }}
+                />
+              )}
             </button>
 
             {/* center brand badge — pops out like the osu! logo */}
             <button
-              onClick={() => navigate("/menu")}
-              className="group relative z-20 -mx-24 shrink-0 self-center flex h-72 w-72 items-center justify-center rounded-full transition-[transform,filter] duration-300 hover:scale-[1.12] hover:brightness-110 cursor-pointer"
+              onClick={() => setPulse((p) => p + 1)}
+              className="menu-badge group relative z-20 -mx-24 shrink-0 self-center flex h-72 w-72 items-center justify-center rounded-full hover:brightness-110 cursor-pointer"
               style={{
                 background: "linear-gradient(90deg, #7dd3fc, #38bdf8 50%, #2563eb)",
                 boxShadow: "0 0 0 9px rgba(8,9,14,0.9), 0 0 90px rgba(56,189,248,0.55), 0 0 150px rgba(37,99,235,0.4), inset 0 2px 16px rgba(255,255,255,0.3)",
               }}
             >
-              {/* radiating light spikes — two layers pulsing out of phase */}
-              <div
-                className="menu-spikes absolute -inset-20 rounded-full pointer-events-none"
-                style={{
-                  background: "repeating-conic-gradient(from 0deg, transparent 0deg 4.2deg, rgba(255,255,255,0.65) 4.2deg 5deg)",
-                  WebkitMaskImage: "radial-gradient(circle closest-side, transparent 62%, #000 70%, #000 84%, transparent 100%)",
-                  maskImage: "radial-gradient(circle closest-side, transparent 62%, #000 70%, #000 84%, transparent 100%)",
-                }}
-              />
-              <div
-                className="menu-spikes-alt absolute -inset-20 rounded-full pointer-events-none"
-                style={{
-                  background: "repeating-conic-gradient(from 3deg, transparent 0deg 6.3deg, rgba(125,211,252,0.5) 6.3deg 7.5deg)",
-                  WebkitMaskImage: "radial-gradient(circle closest-side, transparent 64%, #000 73%, transparent 100%)",
-                  maskImage: "radial-gradient(circle closest-side, transparent 64%, #000 73%, transparent 100%)",
-                }}
-              />
+              {/* circular audio waveform — bars radiate out and a wave travels
+                  around the ring; swells + brightens on hover (.menu-ring) */}
+              <div className="menu-ring absolute inset-0 pointer-events-none" aria-hidden="true">
+                <div className="menu-ring-spin">
+                  {RING_HEIGHTS.map((h, i) => (
+                    <div
+                      key={i}
+                      className="ring-bar-wrap"
+                      style={{ transform: `rotate(${(i * 360) / RING_BARS}deg) translateY(-${RING_RADIUS}px)` }}
+                    >
+                      <div
+                        className="ring-bar"
+                        style={{
+                          height: Math.round(RING_MIN_PX + h * (RING_MAX_PX - RING_MIN_PX)),
+                          animationDelay: `${(-(i / RING_BARS) * RING_PULSE_SPAN).toFixed(3)}s`,
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
               {/* glossy highlight + inner ring */}
               <div className="absolute inset-0 rounded-full" style={{ background: "radial-gradient(circle at 32% 22%, rgba(255,255,255,0.45), transparent 48%)" }} />
               <div className="absolute inset-4 rounded-full border border-white/20" />
-              <span className="relative text-[36px] font-black tracking-tight text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">Musicathon</span>
+              <div className="relative z-10 flex flex-col items-center gap-2.5">
+                <span className="text-[34px] font-black tracking-tight text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">Musicathon</span>
+                {/* flowing audio visualiser — purely decorative */}
+                <div className="flex items-center justify-center gap-[3px]" style={{ height: WAVE_MAX_PX }} aria-hidden="true">
+                  {WAVE_HEIGHTS.map((h, i) => (
+                    <span
+                      key={i}
+                      className="menu-wave-bar"
+                      style={{ height: Math.round(h * WAVE_MAX_PX), animationDelay: `${(-i * 0.08).toFixed(2)}s` }}
+                    />
+                  ))}
+                </div>
+              </div>
             </button>
 
             {/* right segment — Search (primary); skew mirrored so it tucks under the logo */}
@@ -95,6 +163,14 @@ const Menu = () => {
               <div className="relative z-10 h-full flex items-center justify-center pl-36 pr-8 [transform:skewX(-9deg)]">
                 <h3 className="text-[30px] font-black text-white tracking-tight leading-none drop-shadow-[0_1px_8px_rgba(56,189,248,0.5)]">Search Songs</h3>
               </div>
+              {/* energy charge — fills the border from the inner (circle) edge outward */}
+              {pulse > 0 && (
+                <div
+                  key={pulse}
+                  className="energy-trace energy-trace-right absolute inset-0 rounded-r-[2.25rem] border-4 border-l-0 pointer-events-none z-20"
+                  style={{ borderColor: "#dff1ff" }}
+                />
+              )}
             </button>
           </div>
 
