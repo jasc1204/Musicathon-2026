@@ -153,12 +153,6 @@ const PitchTracker = memo(({
     <div className="relative w-full h-full overflow-hidden rounded-2xl border border-sky-400/[0.12] panel-inset"
       style={{ background: "linear-gradient(180deg, rgba(10,22,40,0.6) 0%, rgba(2,6,12,0.82) 100%)" }}
     >
-      {/* Header chip */}
-      <div className="absolute top-2.5 left-3 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/10 border border-sky-400/20 text-[9px] font-bold uppercase tracking-[0.22em] text-sky-200/80 pointer-events-none select-none">
-        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
-        Key Notes
-      </div>
-
       {/* Live target readout */}
       {currentTargetNote && (
         <div className="absolute top-2.5 right-3 z-10 flex items-center gap-2 pointer-events-none select-none">
@@ -329,15 +323,17 @@ const PitchTracker = memo(({
           const dotColor = absOff <= 25 ? "rgb(52,211,153)" : absOff <= 50 ? "rgb(250,204,21)" : "rgb(248,113,113)";
           const glowColor = absOff <= 25 ? "rgba(52,211,153,0.18)" : absOff <= 50 ? "rgba(250,204,21,0.18)" : "rgba(248,113,113,0.18)";
           const sign = centsOff > 0 ? "+" : "";
+          // The detected note snaps between semitone rows; gliding the whole
+          // marker via a short CSS transition removes the jerky/laggy feel.
           return (
-            <g>
-              <circle cx={CURSOR_X} cy={detectedY} r={18} fill={glowColor} className="pitch-pulse" />
-              <circle cx={CURSOR_X} cy={detectedY} r={10} fill={glowColor} />
-              <circle cx={CURSOR_X} cy={detectedY} r={6} fill={dotColor} stroke="white" strokeOpacity={0.7} strokeWidth={2} />
-              <text x={CURSOR_X + 18} y={detectedY - 2} fill="white" fontSize={11} fontFamily="monospace" fontWeight="bold">
+            <g style={{ transform: `translateY(${detectedY}px)`, transition: "transform 110ms linear" }}>
+              <circle cx={CURSOR_X} cy={0} r={18} fill={glowColor} className="pitch-pulse" />
+              <circle cx={CURSOR_X} cy={0} r={10} fill={glowColor} />
+              <circle cx={CURSOR_X} cy={0} r={6} fill={dotColor} stroke="white" strokeOpacity={0.7} strokeWidth={2} />
+              <text x={CURSOR_X + 18} y={-2} fill="white" fontSize={11} fontFamily="monospace" fontWeight="bold">
                 {detectedNote}
               </text>
-              <text x={CURSOR_X + 18} y={detectedY + 12} fill={dotColor} fontSize={9} fontFamily="monospace">
+              <text x={CURSOR_X + 18} y={12} fill={dotColor} fontSize={9} fontFamily="monospace">
                 {sign}{centsOff}c
               </text>
             </g>
