@@ -75,9 +75,15 @@ export const getLyrics = (trackId: number) =>
       lyrics_id: number;
       lyrics_body: string;
       language: string;
+      lyrics_language?: string;
       explicit: number;
     };
   }>(`/musixmatch/lyrics?track_id=${trackId}`);
+
+export const getSpotifyCover = (track: string, artist: string) =>
+  fetchApi<{ cover: string | null }>(
+    `/spotify/cover?track=${encodeURIComponent(track)}&artist=${encodeURIComponent(artist)}`
+  );
 
 export const getSyncedLyrics = (trackId: number) =>
   fetchApi<{
@@ -247,25 +253,6 @@ export const getCoachVoiceFeedback = (text: string, voiceId?: string) =>
     body: JSON.stringify({ text, voice_id: voiceId }),
   });
 
-export interface TranslateLyricsParams {
-  subtitle_body: string;
-  source_language: string;
-  target_language: string;
-  song_title: string;
-  artist: string;
-}
-
-export const translateLyrics = (params: TranslateLyricsParams) =>
-  fetchApi<{
-    original_language: string;
-    target_language: string;
-    translated_subtitle_body: string;
-    translated_text: string;
-  }>("/translate/lyrics", {
-    method: "POST",
-    body: JSON.stringify(params),
-  });
-
 export const getElevenLabsVoices = () =>
   fetchApi<Array<{ voice_id: string; name: string; labels: Record<string, string> }>>("/elevenlabs/voices");
 
@@ -292,6 +279,26 @@ export interface SavedSong {
 
 export const listSongs = () =>
   fetchApi<SavedSong[]>("/songs");
+
+export interface SongStats extends SavedSong {
+  take_count: number;
+  best_score: number | null;
+  last_take_at: string | null;
+  song_low: number | null;
+  song_high: number | null;
+  song_low_note: string | null;
+  song_high_note: string | null;
+}
+
+export interface UserRange {
+  low: number;
+  high: number;
+  low_note: string;
+  high_note: string;
+}
+
+export const getSongsStats = () =>
+  fetchApi<{ songs: SongStats[]; user_range: UserRange | null }>("/songs/stats");
 
 export const saveSong = (song: Partial<SavedSong> & { musixmatch_track_id: number }) =>
   fetchApi<{ status: string; musixmatch_track_id: number }>("/songs", {
