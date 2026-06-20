@@ -1,4 +1,4 @@
-import type { LyricSegment, NoteEvent } from "./music";
+import { centsDescriptor, type LyricSegment, type NoteEvent } from "./music";
 
 export interface ProblemSpot {
   time: number;
@@ -153,15 +153,16 @@ function findProblemSpots(
 
     for (const g of groups) {
       const avgCents = g.centsVals.reduce((a, b) => a + b, 0) / g.centsVals.length;
-      const direction = avgCents > 0 ? "sharp" : "flat";
       const target = targetNotes.find(n => n.start <= g.startTime + 0.3 && n.end >= g.startTime - 0.3);
       const dur = Math.round(g.endTime - g.startTime);
-      const targetLabel = target ? ` of ${target.note}` : "";
+      const targetLabel = target ? ` on ${target.note}` : "";
+      const descriptor = centsDescriptor(avgCents);
+      const cap = descriptor.charAt(0).toUpperCase() + descriptor.slice(1);
       spots.push({
         time: g.startTime,
         type: "pitch",
         segment_text: g.text,
-        detail: `${Math.abs(Math.round(avgCents))}¢ ${direction}${targetLabel} for ~${dur}s (${g.count} notes)`,
+        detail: `${cap}${targetLabel} for ~${dur}s (${Math.abs(Math.round(avgCents))}¢)`,
       });
     }
   }
