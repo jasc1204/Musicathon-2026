@@ -2,6 +2,7 @@ import { type ChangeEvent } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { type SavedSong } from "../services/api";
+import useSpotifyCover from "../hooks/useSpotifyCover";
 
 interface LocationState {
   trackName?: string;
@@ -21,7 +22,7 @@ const SongLobby = () => {
 
   const trackName = state.trackName || "Unknown Song";
   const artistName = state.artistName || "Unknown Artist";
-  const albumCover = state.albumCover;
+  const albumCover = useSpotifyCover(state.albumCover, trackName, artistName);
   const savedSong = state.savedSong;
 
   // If the song was already processed before, its audio lives in the library
