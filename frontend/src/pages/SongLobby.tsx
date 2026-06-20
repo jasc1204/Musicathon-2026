@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { type ChangeEvent } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { listTakes, type SavedSong } from "../services/api";
+import { type SavedSong } from "../services/api";
 
 interface LocationState {
   trackName?: string;
@@ -12,33 +12,6 @@ interface LocationState {
   hasRichsync?: boolean;
   savedSong?: SavedSong;
 }
-
-interface TakeData {
-  id: number;
-  musixmatch_track_id: number;
-  pitch_score: number;
-  stability_score: number;
-  timing_score: number;
-  vibrato_pct: number;
-  breath_gaps: number;
-  overall_score: number;
-  created_at: string;
-}
-
-const getScoreColor = (score: number) => {
-  if (score >= 80) return "#4ade80";
-  if (score >= 60) return "#facc15";
-  if (score >= 40) return "#fb923c";
-  return "#f87171";
-};
-
-const getGrade = (score: number) => {
-  if (score >= 95) return "S";
-  if (score >= 85) return "A";
-  if (score >= 70) return "B";
-  if (score >= 50) return "C";
-  return "D";
-};
 
 const SongLobby = () => {
   const { trackId } = useParams<{ trackId: string }>();
@@ -51,157 +24,79 @@ const SongLobby = () => {
   const albumCover = state.albumCover;
   const savedSong = state.savedSong;
 
-  const [takes, setTakes] = useState<TakeData[]>([]);
-  const [takesLoading, setTakesLoading] = useState(true);
-  const [audioMode, setAudioMode] = useState<"full" | "instrumental">("full");
+  // If the song was already processed before, its audio lives in the library
+  // and we can jump straight into singing. Otherwise we need an MP3 first.
+  const hasAudio = !!(savedSong?.audio_url || savedSong?.lead_vocals_url);
 
-  useEffect(() => {
-    if (!trackId) return;
-    let cancelled = false;
-    listTakes(parseInt(trackId, 10))
-      .then(data => { if (!cancelled) setTakes(data as TakeData[]); })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setTakesLoading(false); });
-    return () => { cancelled = true; };
-  }, [trackId]);
+  const goSing = (extra: Record<string, unknown> = {}) =>
+    navigate(`/sing/${trackId}`, { state: { ...state, ...extra } });
 
-  const hasInstrumental = !!(savedSong?.no_vocals_url);
-  const bestScore = takes.length > 0 ? Math.max(...takes.map(t => t.overall_score)) : null;
-  const takeCount = takes.length;
-
-  const handleStart = () => {
-    navigate(`/sing/${trackId}`, {
-      state: {
-        ...state,
-        audioMode,
-      },
-    });
+  const handleFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    goSing({ uploadFile: file });
   };
 
   return (
     <div className="bg-[#0a0a0f] w-full min-h-screen text-white relative overflow-hidden">
-      {/* Header */}
+      {/* ambient glow */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[60vh]" style={{ background: "radial-gradient(50% 60% at 50% 0%, rgba(56,189,248,0.1), transparent 70%)" }} />
+
       <div className="relative z-10">
         <Navbar />
       </div>
 
-      <div className="relative z-10 max-w-2xl mx-auto px-8 py-10">
-        {/* Song Card */}
-        <div className="flex items-center gap-5 mb-8">
-          {albumCover ? (
-            <img src={albumCover} alt="" className="w-24 h-24 rounded-2xl object-cover border border-white/10 shadow-2xl" />
-          ) : (
-            <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-sky-500/10 to-purple-500/10 border border-white/5 flex items-center justify-center text-3xl text-white/20">&#9835;</div>
+      <div className="relative z-10 max-w-xl mx-auto px-8 py-16 flex flex-col items-center text-center">
+        {/* Song card */}
+        {albumCover ? (
+          <img src={albumCover} alt="" className="w-32 h-32 rounded-2xl object-cover border border-white/10 shadow-2xl shadow-black/50 mb-6" />
+        ) : (
+          <div className="w-32 h-32 rounded-2xl bg-gradient-to-br from-sky-500/15 to-blue-500/10 border border-white/10 flex items-center justify-center text-4xl text-white/20 mb-6">&#9835;</div>
+        )}
+
+        <h1 className="text-3xl font-extrabold tracking-tight mb-1.5">{trackName}</h1>
+        <p className="text-sm text-white/45">{artistName}</p>
+
+        <div className="flex items-center gap-2 mt-4">
+          {savedSong?.has_richsync ? (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/20">Word Synced</span>
+          ) : savedSong?.has_subtitles ? (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">Line Synced</span>
+          ) : null}
+          {savedSong?.lead_vocals_url && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-400/10 text-sky-200 border border-sky-400/20">Vocals Separated</span>
           )}
-          <div>
-            <h1 className="text-2xl font-extrabold tracking-tight mb-1">{trackName}</h1>
-            <p className="text-sm text-white/40">{artistName}</p>
-            <div className="flex items-center gap-2 mt-2">
-              {savedSong?.has_richsync ? (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/20">Word Synced</span>
-              ) : savedSong?.has_subtitles ? (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-500/10 text-yellow-400 border border-yellow-500/20">Line Synced</span>
-              ) : null}
-              {savedSong?.lead_vocals_url && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">Vocals Separated</span>
-              )}
-            </div>
-          </div>
         </div>
 
-        {/* Stats */}
-        {takeCount > 0 && (
-          <div className="flex items-center gap-4 mb-8">
-            <div className="px-5 py-3 rounded-xl bg-white/[0.03] border border-white/[0.06] text-center">
-              <p className="text-2xl font-extrabold tabular-nums" style={{ color: getScoreColor(bestScore!) }}>{bestScore}</p>
-              <p className="text-[9px] uppercase tracking-wider text-white/25 mt-0.5">Best Score</p>
-            </div>
-            <div className="px-5 py-3 rounded-xl bg-white/[0.03] border border-white/[0.06] text-center">
-              <p className="text-2xl font-extrabold tabular-nums text-white/60">{takeCount}</p>
-              <p className="text-[9px] uppercase tracking-wider text-white/25 mt-0.5">{takeCount === 1 ? "Take" : "Takes"}</p>
-            </div>
-            <div className="px-5 py-3 rounded-xl bg-white/[0.03] border border-white/[0.06] text-center">
-              <p className="text-2xl font-extrabolds tabular-nums text-white/60">{getGrade(bestScore!)}</p>
-              <p className="text-[9px] uppercase tracking-wider text-white/25 mt-0.5">Best Grade</p>
-            </div>
-          </div>
-        )}
-
-        {/* Past Takes */}
-        {takes.length > 0 && (
-          <div className="mb-8">
-            <p className="text-[10px] uppercase tracking-[0.2em] text-white/25 mb-3">Past Takes</p>
-            <div className="space-y-1.5 max-h-48 overflow-y-auto">
-              {takes.map((take) => (
-                <div key={take.id} className="flex items-center gap-4 py-2 px-3 rounded-lg bg-white/[0.015] hover:bg-white/[0.03] transition-colors cursor-pointer group" onClick={() => navigate(`/feedback/${trackId}`, { state: { takeId: take.id, songTitle: trackName, artistName, albumCover, savedSong } })}>
-                  <span className="text-xs text-white/20 w-6 tabular-nums">#{take.id}</span>
-                  <div className="flex-1 flex items-center gap-4">
-                    <span className="text-xs font-bold tabular-nums" style={{ color: getScoreColor(take.pitch_score) }}>{Math.round(take.pitch_score)}</span>
-                    <span className="text-[10px] text-white/25">Pitch</span>
-                    <span className="text-xs font-bold tabular-nums" style={{ color: getScoreColor(take.stability_score) }}>{Math.round(take.stability_score)}</span>
-                    <span className="text-[10px] text-white/25">Steady</span>
-                    <span className="text-xs font-bold tabular-nums" style={{ color: getScoreColor(take.timing_score) }}>{Math.round(take.timing_score)}</span>
-                    <span className="text-[10px] text-white/25">Timing</span>
-                  </div>
-                  <span className="text-xs font-extrabold tabular-nums" style={{ color: getScoreColor(take.overall_score) }}>{Math.round(take.overall_score)}</span>
-                  <svg className="w-3.5 h-3.5 text-white/0 group-hover:text-white/40 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6" /></svg>
+        {/* Upload / Start — the lobby's one job */}
+        <div className="w-full mt-12">
+          {hasAudio ? (
+            <button
+              onClick={() => goSing()}
+              className="group w-full py-5 rounded-2xl text-lg font-bold bg-sky-500/10 border border-sky-500/25 text-sky-100 hover:bg-sky-500/20 hover:border-sky-400/40 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2.5"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="text-sky-300">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+              Start Singing
+            </button>
+          ) : (
+            <label className="group block w-full cursor-pointer">
+              <input type="file" accept="audio/*" onChange={handleFile} className="hidden" />
+              <div className="flex flex-col items-center justify-center gap-3 py-12 px-6 rounded-2xl border-2 border-dashed border-sky-400/25 bg-sky-500/[0.04] hover:bg-sky-500/[0.08] hover:border-sky-400/45 transition-all duration-200">
+                <div className="w-14 h-14 rounded-2xl bg-sky-500/15 flex items-center justify-center group-hover:scale-105 transition-transform" style={{ boxShadow: "0 0 24px rgba(56,189,248,0.18)" }}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-sky-300">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {takesLoading && (
-          <div className="mb-8">
-            <div className="flex items-center gap-2">
-              <div className="w-4 h-4 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
-              <span className="text-xs text-white/30">Loading takes...</span>
-            </div>
-          </div>
-        )}
-
-        {/* Audio Mode */}
-        <div className="mb-8">
-          <p className="text-[10px] uppercase tracking-[0.2em] text-white/25 mb-3">Audio Mode</p>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setAudioMode("full")}
-              className={`flex-1 py-3 rounded-xl text-sm font-semibold transition-all duration-200 ${
-                audioMode === "full"
-                  ? "bg-sky-500/10 text-sky-300 border border-sky-500/20"
-                  : "bg-white/[0.02] text-white/40 hover:bg-white/[0.05] border border-white/[0.06]"
-              }`}
-            >
-               Full Mix
-            </button>
-            <button
-              onClick={() => setAudioMode("instrumental")}
-              disabled={!hasInstrumental}
-              className={`flex-1 py-3 rounded-xl text-sm font-semibold transition-all duration-200 ${
-                audioMode === "instrumental"
-                  ? "bg-sky-500/10 text-sky-300 border border-sky-500/20"
-                  : hasInstrumental
-                    ? "bg-white/[0.02] text-white/40 hover:bg-white/[0.05] border border-white/[0.06]"
-                    : "bg-white/[0.02] text-white/15 border border-white/[0.04] cursor-not-allowed"
-              }`}
-            >
-               Instrumental
-              {!hasInstrumental && <span className="text-[9px] ml-1 opacity-50">(no track)</span>}
-            </button>
-          </div>
+                <p className="text-base font-bold text-sky-100">Upload MP3 to start</p>
+                <p className="text-xs text-white/35 max-w-xs">We'll isolate your voice and sync the lyrics, then drop you straight into the song.</p>
+              </div>
+            </label>
+          )}
         </div>
 
-        {/* Start Button */}
-        <button
-          onClick={handleStart}
-          className="w-full py-4 rounded-2xl text-lg font-bold bg-sky-500/10 border border-sky-500/20 text-sky-200 hover:bg-sky-500/15 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99]"
-        >
-          Start Singing
-        </button>
-
-        {!savedSong?.audio_url && (
-          <p className="text-[10px] text-white/20 text-center mt-3">You'll need to upload an MP3 file before singing</p>
-        )}
+        <p className="text-[11px] text-white/20 mt-5">Use the official release so the synced lyrics line up correctly.</p>
       </div>
     </div>
   );
