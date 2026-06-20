@@ -7,6 +7,9 @@ import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadA
 import { NoteEvent, LyricSegment, freqToCentsOffset, formatTime } from "../utils/music";
 import { analyzeVocals } from "../utils/analyzeVocals";
 import { scoreTake } from "../utils/scoreTake";
+import { getSavedMicId, applySpeaker } from "../utils/audioDevices";
+import useAudioDevices from "../hooks/useAudioDevices";
+import DevicePickers from "../components/DevicePickers";
 import type { SavedSong } from "../services/api";
 
 interface RichSyncLine {
@@ -116,7 +119,11 @@ const SongPlaying = (): React.ReactElement => {
   const [pipelinePercent, setPipelinePercent] = useState(0);
   const [revealing, setRevealing] = useState(false);
   const [micError, setMicError] = useState(false);
+  const [takeStarted, setTakeStarted] = useState(false);
   const revealTimerRef = useRef<number | null>(null);
+
+  // Device pickers load only while the pre-song "get ready" gate is showing.
+  const devices = useAudioDevices(pipelineStage === "ready" && !!audioSource && !takeStarted);
 
   const [playbackTime, setPlaybackTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -343,6 +350,7 @@ const SongPlaying = (): React.ReactElement => {
   const handleLoadedMetadata = () => {
     if (!audioElementRef.current) return;
     setDuration(audioElementRef.current.duration || 0);
+    applySpeaker(audioElementRef.current);
   };
 
   const handleTimeUpdate = () => {
@@ -389,8 +397,16 @@ const SongPlaying = (): React.ReactElement => {
       const audioCtx = new AudioContext();
       audioCtxRef.current = audioCtx;
 
+      const micId = getSavedMicId();
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        audio: {
+          // Prefer (not require) the chosen device, so an unplugged mic falls
+          // back to the system default instead of failing the whole take.
+          ...(micId ? { deviceId: micId } : {}),
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
       });
       streamRef.current = stream;
 
@@ -597,20 +613,25 @@ const SongPlaying = (): React.ReactElement => {
     }
   }, [currentTargetNote]);
 
-  const autoStarted = useRef(false);
-  useEffect(() => {
-    if (pipelineStage !== "ready" || !audioSource || autoStarted.current) return;
-    autoStarted.current = true;
+  // Started from the "get ready" gate (after the user confirms mic/speaker),
+  // rather than auto-playing — so device selection is a required first step.
+  const handleStart = () => {
+    if (!audioSource) return;
+    setTakeStarted(true);
     const audio = audioElementRef.current;
+    applySpeaker(audio);
     if (audio) {
       audio.play().then(() => {
         setSongPlaying(true);
         startDetection();
       }).catch(() => {
         setSongPlaying(false);
+        startDetection();
       });
+    } else {
+      startDetection();
     }
-  }, [pipelineStage, audioSource]);
+  };
 
   useEffect(() => {
     if (pipelineStage !== "ready") return;
@@ -673,21 +694,62 @@ return (
         <div className="fixed inset-0 z-40 pointer-events-none vignette-contract" />
       )}
 
+      {/* Pre-song gate — required device check, centered, before playback */}
+      {pipelineStage === "ready" && audioSource && !takeStarted && (
+        <div className="fixed inset-0 z-40 bg-[#04060a]/95 backdrop-blur-sm flex flex-col items-center justify-center px-6">
+          <button
+            onClick={() => navigate("/menu")}
+            className="absolute top-4 left-4 flex items-center gap-2 text-white/30 hover:text-white/60 text-xs font-semibold transition-colors"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5m7-7l-7 7 7 7" /></svg>
+            Back
+          </button>
+
+          <div className="w-full max-w-sm">
+            <div className="flex flex-col items-center text-center mb-7">
+              {trackState?.albumCover ? (
+                <img src={trackState.albumCover} alt="" className="w-20 h-20 rounded-2xl object-cover border border-white/10 shadow-xl shadow-black/50 mb-4" />
+              ) : (
+                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-sky-500/15 to-blue-500/10 border border-white/10 flex items-center justify-center text-2xl text-white/20 mb-4">&#9835;</div>
+              )}
+              <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-sky-400/60 mb-2">Get ready</p>
+              <h2 className="text-xl font-extrabold tracking-tight text-white">{songTitle}</h2>
+              <p className="text-sm text-white/40">{artistName}</p>
+            </div>
+
+            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 mb-5">
+              <p className="text-[11px] uppercase tracking-[0.2em] text-white/25 font-bold mb-4">Check your devices</p>
+              <DevicePickers {...devices} />
+            </div>
+
+            <button
+              onClick={handleStart}
+              className="w-full py-4 rounded-2xl text-lg font-bold bg-sky-500/15 border border-sky-500/30 text-sky-100 hover:bg-sky-500/25 hover:border-sky-400/45 transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2.5"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="text-sky-300"><path d="M8 5v14l11-7z" /></svg>
+              Start Singing
+            </button>
+            <p className="text-[11px] text-white/25 text-center mt-3">The song starts as soon as you press play, so pick the right mic first.</p>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div
-        className="relative flex-shrink-0 px-6 pt-2.5 pb-2.5 edge-b"
-        style={{ background: "linear-gradient(180deg, #08182e 0%, #04101f 100%)" }}
+        className="relative shrink-0 px-6 py-3"
+        style={{ background: "linear-gradient(180deg, #0a1c33 0%, #050e1c 100%)" }}
       >
-        {/* hairline accent glow along the bottom edge */}
-        <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-sky-400/40 to-transparent" />
+        {/* top sheen + hairline accent glow along the bottom edge */}
+        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-sky-400/50 to-transparent" />
         <div className="flex items-center gap-3">
           <button
             onClick={() => { if (listening) endTake(); navigate("/menu"); }}
-            className="text-white/40 hover:text-white/90 hover:bg-white/5 rounded-md transition-colors p-1 -ml-1"
+            className="flex items-center justify-center w-9 h-9 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white/50 hover:text-white hover:bg-white/[0.08] hover:border-white/20 transition-all duration-200 -ml-1 shrink-0"
             aria-label="Back"
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M19 12H5m7-7l-7 7 7 7" />
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
           {trackState?.albumCover && (
@@ -710,8 +772,11 @@ return (
 
           <div className="ml-auto flex items-center gap-3">
             {!audioSource && !isPipelineWorking && pipelineStage !== "error" && (
-              <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 hover:border-sky-400/35 text-sm font-semibold transition-all duration-200 cursor-pointer">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <label
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white cursor-pointer transition-all duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                style={{ background: "linear-gradient(135deg, rgba(56,189,248,0.28), rgba(37,99,235,0.28))", border: "1px solid rgba(56,189,248,0.35)", boxShadow: "0 4px 18px -5px rgba(56,189,248,0.5)" }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-sky-200">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
                 </svg>
                 Upload MP3
@@ -722,8 +787,11 @@ return (
             {pipelineStage === "error" && (
               <div className="flex items-center gap-3">
                 <span className="text-sm text-red-300 truncate max-w-xs">{pipelineProgress}</span>
-                <label className="flex items-center gap-2 px-4 py-2 rounded-full bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 hover:border-sky-400/35 text-sm font-semibold transition-all duration-200 cursor-pointer">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <label
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white cursor-pointer transition-all duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                  style={{ background: "linear-gradient(135deg, rgba(56,189,248,0.28), rgba(37,99,235,0.28))", border: "1px solid rgba(56,189,248,0.35)", boxShadow: "0 4px 18px -5px rgba(56,189,248,0.5)" }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-sky-200">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
                   </svg>
                   Retry
@@ -744,9 +812,10 @@ return (
                 {listening && (
                   <button
                     onClick={endTake}
-                    className="flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/15 border border-red-500/25 text-red-300 hover:bg-red-500/25 hover:border-red-500/40 text-sm font-semibold transition-all duration-200"
+                    className="flex items-center gap-2 px-5 py-2 rounded-xl text-sm font-semibold text-white transition-all duration-200 hover:scale-[1.03] active:scale-[0.98]"
+                    style={{ background: "linear-gradient(135deg, rgba(244,63,94,0.32), rgba(220,38,38,0.26))", border: "1px solid rgba(248,113,113,0.4)", boxShadow: "0 4px 18px -5px rgba(244,63,94,0.5)" }}
                   >
-                    <span className="w-2 h-2 rounded-full bg-red-400 animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-red-300 animate-pulse shadow-[0_0_8px_rgba(248,113,113,0.8)]" />
                     Finish Take
                   </button>
                 )}
