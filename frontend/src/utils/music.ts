@@ -17,6 +17,17 @@ export const freqToCentsOffset = (freq: number, targetNote: string): number => {
   return Math.round(1200 * Math.log2(freq / target));
 };
 
+// Turn a raw cents-offset into plain language a singer actually understands.
+// Reference: 100 cents = one semitone (half-step), 50 cents = a quarter-step.
+export const centsDescriptor = (cents: number): string => {
+  const a = Math.abs(Math.round(cents));
+  if (a <= 15) return "spot on";
+  const dir = cents > 0 ? "sharp" : "flat";
+  if (a <= 35) return `slightly ${dir}`;
+  if (a <= 50) return `noticeably ${dir}`;
+  return `off-key (${cents > 0 ? "too high" : "too low"})`;
+};
+
 export const formatTime = (seconds: number): string => {
   if (!Number.isFinite(seconds)) return "0:00";
   const m = Math.floor(seconds / 60);
