@@ -66,29 +66,36 @@ const Lyrics = ({
               key={`${seg.start}-${seg.end}-${i}`}
               className="w-1/2 flex-shrink-0 px-3 py-2 flex items-center"
             >
-              <div className={`relative rounded-lg pl-4 pr-3 py-2.5 w-full transition-all duration-300 ${
+              <div className={`relative rounded-xl pl-5 pr-4 py-3 w-full transition-all duration-300 ${
                 isActive
-                  ? "bg-sky-500/[0.08]"
+                  ? "bg-gradient-to-r from-sky-500/[0.12] via-sky-500/[0.04] to-transparent ring-1 ring-sky-400/15"
                   : isNext
                   ? "bg-white/[0.015]"
                   : ""
               }`}>
                 {isActive && (
-                  <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-gradient-to-b from-cyan-300 to-sky-500" />
+                  <span className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-full bg-gradient-to-b from-cyan-300 to-sky-500 shadow-[0_0_10px_rgba(56,189,248,0.6)]" />
                 )}
                 {isActive && seg.words && seg.words.length > 0 ? (
-                  <p className="leading-7 text-lg">
+                  <p className="leading-8 text-[22px] font-semibold">
                     {seg.words.map((w, wi) => {
                       const isWordActive = playbackTime >= w.start && playbackTime < w.end;
+                      const isSung = playbackTime >= w.end;
                       return (
-                        <span key={wi} className={isWordActive ? "text-white font-bold" : "text-white/55"}>
+                        <span
+                          key={wi}
+                          className={`transition-colors duration-150 ${
+                            isWordActive ? "text-white" : isSung ? "text-sky-200/75" : "text-white/40"
+                          }`}
+                          style={isWordActive ? { textShadow: "0 0 16px rgba(125,211,252,0.55)" } : undefined}
+                        >
                           {w.text}{debug ? <sup className="text-[9px] text-sky-400/50">{w.start.toFixed(1)}</sup> : ""}{" "}
                         </span>
                       );
                     })}
                   </p>
                 ) : (
-                  <p className={`whitespace-pre-line leading-7 ${isActive ? "text-lg text-white font-semibold" : isNext ? "text-base text-white/30" : "text-white/15"}`}>
+                  <p className={`whitespace-pre-line leading-8 ${isActive ? "text-[22px] text-white font-semibold" : isNext ? "text-lg text-white/35" : "text-white/12"}`}>
                     {seg.text}
                   </p>
                 )}
