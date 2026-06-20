@@ -178,6 +178,17 @@ const SongPlaying = (): React.ReactElement => {
     loadSavedSong();
   }, [trackState?.savedSong]);
 
+  // Auto-run the pipeline when an MP3 was picked on the lobby and handed off
+  // via navigation state — so there's no redundant upload step on this page.
+  const uploadStarted = useRef(false);
+  useEffect(() => {
+    const file = (trackState as { uploadFile?: File } | null)?.uploadFile;
+    if (!file || uploadStarted.current || trackState?.savedSong) return;
+    uploadStarted.current = true;
+    runPipeline(file);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const id = parseInt(trackId || "0", 10);
@@ -240,10 +251,7 @@ const SongPlaying = (): React.ReactElement => {
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const runPipeline = async (file: File) => {
     let uploadedAudioUrl = "";
     try {
       setPipelineStage("uploading");
@@ -325,6 +333,11 @@ const SongPlaying = (): React.ReactElement => {
       setPipelineProgress(err instanceof Error ? err.message : "LALAL separation failed. Please try again.");
       setPipelinePercent(0);
     }
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) runPipeline(file);
   };
 
   const handleLoadedMetadata = () => {
@@ -663,8 +676,10 @@ return (
       {/* Header */}
       <div
         className="relative flex-shrink-0 px-6 pt-2.5 pb-2.5 edge-b"
-        style={{ background: "linear-gradient(180deg, #061427 0%, #04101f 100%)" }}
+        style={{ background: "linear-gradient(180deg, #08182e 0%, #04101f 100%)" }}
       >
+        {/* hairline accent glow along the bottom edge */}
+        <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-sky-400/40 to-transparent" />
         <div className="flex items-center gap-3">
           <button
             onClick={() => { if (listening) endTake(); navigate("/menu"); }}
@@ -675,10 +690,23 @@ return (
               <path d="M19 12H5m7-7l-7 7 7 7" />
             </svg>
           </button>
+          {trackState?.albumCover && (
+            <img
+              src={trackState.albumCover}
+              alt=""
+              className="w-11 h-11 rounded-lg object-cover ring-1 ring-white/15 shadow-lg shadow-black/40 flex-shrink-0"
+            />
+          )}
           <div className="min-w-0">
-            <h1 className="text-xl font-extrabold tracking-tight text-white truncate">{songTitle}</h1>
-            <p className="text-xs text-white/40 truncate">{artistName}</p>
+            <h1 className="text-xl font-extrabold tracking-tight text-white truncate leading-tight">{songTitle}</h1>
+            <p className="text-xs text-white/45 truncate">{artistName}</p>
           </div>
+          {listening && (
+            <div className="hidden sm:flex items-center gap-1.5 ml-1 px-2.5 py-1 rounded-full bg-red-500/10 border border-red-500/25 flex-shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+              <span className="text-[10px] font-bold uppercase tracking-wider text-red-300">Rec</span>
+            </div>
+          )}
 
           <div className="ml-auto flex items-center gap-3">
             {!audioSource && !isPipelineWorking && pipelineStage !== "error" && (
@@ -794,7 +822,7 @@ return (
         />
       )}
 
-      <div className="flex-1 flex flex-col gap-2 min-h-0 overflow-hidden pt-2 px-3 pb-3">
+      <div className="flex-1 flex flex-col gap-3 min-h-0 overflow-hidden pt-3 px-4 pb-4">
         {!audioSource ? (
           <div className="flex-1 flex items-center justify-center">
             <div className="text-center space-y-3">
@@ -811,7 +839,10 @@ return (
           </div>
         ) : (
           <>
-            <div className="flex-shrink-0">
+            <div
+              className="flex-shrink-0 rounded-2xl border border-white/[0.06] overflow-hidden py-1"
+              style={{ background: "linear-gradient(180deg, rgba(10,22,40,0.45) 0%, rgba(2,6,12,0.55) 100%)" }}
+            >
               <Lyrics
                 segments={lyricSegments}
                 playbackTime={playbackTime}
