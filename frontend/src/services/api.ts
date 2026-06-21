@@ -1,4 +1,18 @@
-const API_BASE = "/api";
+// In dev, VITE_API_BASE is unset → "" → relative paths hit the Vite proxy.
+// In production (split deploy: static frontend + separate backend) set it to the
+// backend's URL so the frontend can reach the API and the files it serves.
+const API_ORIGIN = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE ?? "").replace(/\/+$/, "");
+const API_BASE = `${API_ORIGIN}/api`;
+
+/** Prefix a backend-served path (/uploads/*, /static/*) with the API origin so
+ *  it resolves to the backend, not the static-site origin. Absolute URLs and
+ *  any other paths pass through unchanged. */
+export const mediaUrl = (path: string | undefined): string => {
+  if (!path) return "";
+  if (/^https?:\/\//i.test(path)) return path;
+  if (path.startsWith("/uploads") || path.startsWith("/static")) return `${API_ORIGIN}${path}`;
+  return path;
+};
 
 async function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${endpoint}`, {
