@@ -3,7 +3,7 @@ import Navbar from "../components/Navbar";
 import PitchReplayLane, { type LaneMarker } from "../components/PitchReplayLane";
 import Vinyl from "../components/Vinyl";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
-import { getTake, listTakes, getCoachVoiceFeedback, type SavedSong, type TakeData } from "../services/api";
+import { getTake, listTakes, getCoachVoiceFeedback, mediaUrl, type SavedSong, type TakeData } from "../services/api";
 import { centsDescriptor, type NoteEvent } from "../utils/music";
 import type { TakeScore, ProblemSpot } from "../utils/scoreTake";
 import { getHighlights, getPitchTendency, getRangeCoverage, getProgressDelta } from "../utils/feedbackInsights";
@@ -254,7 +254,7 @@ const Feedback = () => {
     if (!url) return;
 
     if (a.getAttribute("data-src") !== url) {
-      a.src = url;
+      a.src = mediaUrl(url);
       a.setAttribute("data-src", url);
       a.load();
     }
@@ -359,7 +359,7 @@ const Feedback = () => {
       const { audio_url } = await getCoachVoiceFeedback(text);
       if (!audio_url) return; // ElevenLabs not configured on the backend
       setCoachAudioUrl(audio_url);
-      el.src = audio_url;
+      el.src = mediaUrl(audio_url);
       el.load();
       await el.play();
     } catch {
