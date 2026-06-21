@@ -81,6 +81,7 @@ const Menu = () => {
   const [grown, setGrown] = useState(false);
   const flashTimer = useRef<number | null>(null);
   const growTimer = useRef<number | null>(null);
+  const howItWorksRef = useRef<HTMLDivElement>(null);
 
   // Clicking the logo flashes both half-screen glows and grows both side panels,
   // each settling back on its own timer.
@@ -96,8 +97,8 @@ const Menu = () => {
   const steps: { num: string; label: string; color: string; desc: string; sponsor?: { name: string; color: string } }[] = [
     { num: "1", label: "Search", color: "#7dd3fc", desc: "Find any song — Musixmatch gives you synced lyrics and track info instantly.", sponsor: { name: "Musixmatch", color: "#ff6050" } },
     { num: "2", label: "Sing", color: "#38bdf8", desc: "Your mic picks up every note in real time — pitch and timing tracked live as you sing." },
-    { num: "3", label: "Analyze", color: "#0ea5e9", desc: "LALAL.AI splits your uploaded track into lead vocals and instrumental — then your take is scored on pitch accuracy, stability, and rhythm.", sponsor: { name: "LALAL.AI", color: "#f8d231" } },
-    { num: "4", label: "Improve", color: "#2563eb", desc: "See your grade, problem spots, and line-by-line breakdown. Re-sing and beat your score." },
+    { num: "3", label: "Analyze", color: "#0ea5e9", desc: "LALAL.AI splits your uploaded track into lead vocals and instrumental — then your take is analyzed and scored on pitch accuracy, stability, and rhythm.", sponsor: { name: "LALAL.AI", color: "#f8d231" } },
+    { num: "4", label: "Improve", color: "#2563eb", desc: "See your grade, problem spots, and a line-by-line breakdown with your AI coach coming to life through ElevenLabs. Re-sing and improve!", sponsor: { name: "ElevenLabs", color: "#ffffff" } },
   ];
 
   return (
@@ -150,7 +151,7 @@ const Menu = () => {
 
       <div className="relative z-10 max-w-5xl mx-auto px-8 pt-10 pb-20">
         {/* Central menu bar — vertically centered focal point */}
-        <div className="flex flex-col items-center justify-center min-h-[calc(100vh-7rem)] mb-24">
+        <div className="relative flex flex-col items-center justify-center min-h-[calc(100vh-7rem)] mb-24">
           <div className="relative flex items-center justify-center w-full max-w-5xl">
             {/* left segment — My Songs (frosted blue-white panel) */}
             <button
@@ -227,10 +228,22 @@ const Menu = () => {
             </button>
           </div>
 
+          {/* Scroll hint — nudges down to the "How it works" walkthrough */}
+          <button
+            onClick={() => howItWorksRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 text-white/35 hover:text-white/70 transition-colors"
+            aria-label="See how it works"
+          >
+            <span className="text-[10px] uppercase tracking-[0.3em] font-bold">See more</span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-bounce">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
+
         </div>
 
         {/* How it works */}
-        <div className="mb-4">
+        <div ref={howItWorksRef} className="mb-4 scroll-mt-10">
           <div className="flex items-center gap-4 mb-10">
             <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/[0.06] to-transparent" />
             <h2 className="text-[10px] uppercase tracking-[0.35em] text-white/30 font-bold">How it works</h2>
