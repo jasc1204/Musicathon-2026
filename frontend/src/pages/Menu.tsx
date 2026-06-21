@@ -1,15 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import ProfileBar from "../components/ProfileBar";
 import SettingsModal from "../components/SettingsModal";
-
-// Symmetric bell silhouette for the logo waveform (matches a centred audio
-// pulse — tallest in the middle, tapering out). Values are 0–1 of max height.
-const WAVE_HEIGHTS = [
-  0.30, 0.42, 0.34, 0.52, 0.46, 0.64, 0.74, 0.58, 0.86, 0.78, 1.0,
-  0.78, 0.86, 0.58, 0.74, 0.64, 0.46, 0.52, 0.34, 0.42, 0.30,
-];
-const WAVE_MAX_PX = 42;
 
 // Circular waveform around the badge: bars radiate outward from this radius,
 // and the whole ring spins (see .menu-ring-spin) so the wave pattern orbits.
@@ -30,16 +22,81 @@ const RING_HEIGHTS = Array.from({ length: RING_BARS }, (_, i) => {
   return 0.5 + 0.5 * v;
 });
 
+// Renders a step description with its sponsor's name in the sponsor's brand colour.
+const renderDesc = (desc: string, sponsor?: { name: string; color: string }) => {
+  if (!sponsor) return desc;
+  const [before, ...rest] = desc.split(sponsor.name);
+  if (rest.length === 0) return desc;
+  return (
+    <>
+      {before}
+      <span className="font-semibold" style={{ color: sponsor.color }}>{sponsor.name}</span>
+      {rest.join(sponsor.name)}
+    </>
+  );
+};
+
+// Fixed scatter of twinkling "motes" inside each side panel (the sparkles in the
+// reference capsule). Positions/sizes/timings are baked so they read as organic.
+const MOTES = [
+  { x: "16%", y: "32%", s: 3, d: "0s", dur: "3.2s" },
+  { x: "29%", y: "66%", s: 2, d: "0.7s", dur: "2.6s" },
+  { x: "43%", y: "24%", s: 2.5, d: "1.4s", dur: "3.6s" },
+  { x: "57%", y: "70%", s: 3, d: "0.4s", dur: "2.9s" },
+  { x: "70%", y: "36%", s: 2, d: "1.1s", dur: "3.3s" },
+  { x: "82%", y: "60%", s: 2.5, d: "0.2s", dur: "2.7s" },
+  { x: "11%", y: "56%", s: 2, d: "1.9s", dur: "3.0s" },
+];
+
+// Glassy "alive" atmosphere for a panel: a slow light sheen + twinkling motes,
+// tinted to the panel's own colour. Sits behind the label (which is z-10).
+const PanelAtmosphere = ({ mote }: { mote: string }) => (
+  <>
+    {MOTES.map((m, i) => (
+      <span
+        key={i}
+        className="mote pointer-events-none"
+        style={{
+          left: m.x,
+          top: m.y,
+          width: m.s,
+          height: m.s,
+          background: mote,
+          boxShadow: `0 0 6px ${mote}`,
+          animationDelay: m.d,
+          animationDuration: m.dur,
+        }}
+      />
+    ))}
+  </>
+);
+
 const Menu = () => {
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Bumped on each logo click to (re)fire the border "charge" on the side panels.
-  const [pulse, setPulse] = useState(0);
+  // Which side panel is hovered → lights up that half of the screen.
+  const [hoveredSide, setHoveredSide] = useState<"left" | "right" | null>(null);
+  // Brief burst on logo click → flashes both half-screen glows and pops both panels.
+  const [flash, setFlash] = useState(false);
+  const [grown, setGrown] = useState(false);
+  const flashTimer = useRef<number | null>(null);
+  const growTimer = useRef<number | null>(null);
 
-  const steps = [
-    { num: "1", label: "Search", color: "#7dd3fc", desc: "Find any song — Musixmatch gives you synced lyrics and track info instantly." },
-    { num: "2", label: "Sing", color: "#38bdf8", desc: "Your mic picks up every note in real time. Pitch, timing, vibrato — all tracked live." },
-    { num: "3", label: "Analyze", color: "#0ea5e9", desc: "LALAL.AI isolates your voice from the mix. Get scored on pitch accuracy, stability, and rhythm." },
+  // Clicking the logo flashes both half-screen glows and grows both side panels,
+  // each settling back on its own timer.
+  const fireCharge = () => {
+    setFlash(true);
+    setGrown(true);
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(false), 850);
+    if (growTimer.current !== null) window.clearTimeout(growTimer.current);
+    growTimer.current = window.setTimeout(() => setGrown(false), 420);
+  };
+
+  const steps: { num: string; label: string; color: string; desc: string; sponsor?: { name: string; color: string } }[] = [
+    { num: "1", label: "Search", color: "#7dd3fc", desc: "Find any song — Musixmatch gives you synced lyrics and track info instantly.", sponsor: { name: "Musixmatch", color: "#ff6050" } },
+    { num: "2", label: "Sing", color: "#38bdf8", desc: "Your mic picks up every note in real time — pitch and timing tracked live as you sing." },
+    { num: "3", label: "Analyze", color: "#0ea5e9", desc: "LALAL.AI splits your uploaded track into lead vocals and instrumental — then your take is scored on pitch accuracy, stability, and rhythm.", sponsor: { name: "LALAL.AI", color: "#f8d231" } },
     { num: "4", label: "Improve", color: "#2563eb", desc: "See your grade, problem spots, and line-by-line breakdown. Re-sing and beat your score." },
   ];
 
@@ -54,6 +111,24 @@ const Menu = () => {
         <div className="absolute inset-0" style={{ background: "radial-gradient(20rem 20rem at 50% 48%, rgba(56,189,248,0.2), rgba(56,189,248,0.06) 45%, transparent 70%)" }} />
         {/* settle the edges back into black */}
         <div className="absolute inset-0" style={{ background: "radial-gradient(75% 75% at 50% 48%, transparent 55%, #06070c 100%)" }} />
+        {/* hover glow — each side panel lights up its half of the screen in its
+            own accent (My Songs → white, Search → blue) */}
+        <div
+          className="absolute inset-0 transition-opacity duration-500 ease-out"
+          style={{
+            opacity: hoveredSide === "left" || flash ? 1 : 0,
+            background: "radial-gradient(62% 50% at 0% 50%, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.05) 34%, rgba(255,255,255,0) 82%)",
+            filter: "blur(36px)",
+          }}
+        />
+        <div
+          className="absolute inset-0 transition-opacity duration-500 ease-out"
+          style={{
+            opacity: hoveredSide === "right" || flash ? 1 : 0,
+            background: "radial-gradient(62% 50% at 100% 50%, rgba(56,189,248,0.2) 0%, rgba(56,189,248,0.07) 34%, rgba(56,189,248,0) 82%)",
+            filter: "blur(36px)",
+          }}
+        />
       </div>
 
       {/* Minimal top bar — settings + profile; brand + nav live in the bar below */}
@@ -74,13 +149,15 @@ const Menu = () => {
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <div className="relative z-10 max-w-5xl mx-auto px-8 pt-10 pb-20">
-        {/* osu!-style central menu bar — vertically centered focal point */}
+        {/* Central menu bar — vertically centered focal point */}
         <div className="flex flex-col items-center justify-center min-h-[calc(100vh-7rem)] mb-24">
           <div className="relative flex items-center justify-center w-full max-w-5xl">
             {/* left segment — My Songs (frosted blue-white panel) */}
             <button
               onClick={() => navigate("/my-songs")}
-              className="menu-lift group relative flex-1 h-44 overflow-hidden rounded-l-[2.25rem] border-2 border-white/25 border-r-0 cursor-pointer [transform:skewX(-9deg)] origin-bottom-right"
+              onMouseEnter={() => setHoveredSide("left")}
+              onMouseLeave={() => setHoveredSide(null)}
+              className={`menu-lift group relative flex-1 h-44 overflow-hidden rounded-l-[2.25rem] border-2 border-white/25 border-r-0 cursor-pointer [transform:skewX(-9deg)] origin-bottom-right${grown ? " menu-grown" : ""}`}
               style={{
                 background: "linear-gradient(135deg, rgba(255,255,255,0.07), rgba(186,222,255,0.2))",
                 boxShadow: "0 16px 50px -14px rgba(180,210,255,0.3), inset 0 1px 0 0 rgba(255,255,255,0.35), inset 0 0 36px rgba(255,255,255,0.06)",
@@ -88,22 +165,15 @@ const Menu = () => {
             >
               <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-white/70 to-transparent" />
               <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300" style={{ background: "radial-gradient(ellipse at 75% 10%, rgba(255,255,255,0.28), transparent 60%)" }} />
+              <PanelAtmosphere mote="rgba(255,255,255,0.9)" />
               <div className="relative z-10 h-full flex items-center justify-center pr-36 pl-8 [transform:skewX(9deg)]">
-                <h3 className="text-[30px] font-black text-white tracking-tight leading-none drop-shadow-[0_1px_8px_rgba(180,210,255,0.4)]">My Songs</h3>
+                <h3 className="text-[30px] font-black text-white tracking-tight leading-none drop-shadow-[0_1px_8px_rgba(180,210,255,0.4)]">My Library</h3>
               </div>
-              {/* energy charge — fills the border from the inner (circle) edge outward */}
-              {pulse > 0 && (
-                <div
-                  key={pulse}
-                  className="energy-trace energy-trace-left absolute inset-0 rounded-l-[2.25rem] border-4 border-r-0 pointer-events-none z-20"
-                  style={{ borderColor: "#dff1ff" }}
-                />
-              )}
             </button>
 
-            {/* center brand badge — pops out like the osu! logo */}
+            {/* center brand badge — the focal logo that pops out */}
             <button
-              onClick={() => setPulse((p) => p + 1)}
+              onClick={fireCharge}
               className="menu-badge group relative z-20 -mx-24 shrink-0 self-center flex h-72 w-72 items-center justify-center rounded-full hover:brightness-110 cursor-pointer"
               style={{
                 background: "linear-gradient(90deg, #7dd3fc, #38bdf8 50%, #2563eb)",
@@ -134,25 +204,15 @@ const Menu = () => {
               {/* glossy highlight + inner ring */}
               <div className="absolute inset-0 rounded-full" style={{ background: "radial-gradient(circle at 32% 22%, rgba(255,255,255,0.45), transparent 48%)" }} />
               <div className="absolute inset-4 rounded-full border border-white/20" />
-              <div className="relative z-10 flex flex-col items-center gap-2.5">
-                <span className="text-[34px] font-black tracking-tight text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">Musicathon</span>
-                {/* flowing audio visualiser — purely decorative */}
-                <div className="flex items-center justify-center gap-[3px]" style={{ height: WAVE_MAX_PX }} aria-hidden="true">
-                  {WAVE_HEIGHTS.map((h, i) => (
-                    <span
-                      key={i}
-                      className="menu-wave-bar"
-                      style={{ height: Math.round(h * WAVE_MAX_PX), animationDelay: `${(-i * 0.08).toFixed(2)}s` }}
-                    />
-                  ))}
-                </div>
-              </div>
+              <span className="relative z-10 text-[36px] font-black tracking-tight text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">Encore </span>
             </button>
 
             {/* right segment — Search (primary); skew mirrored so it tucks under the logo */}
             <button
               onClick={() => navigate("/search")}
-              className="menu-lift group relative flex-1 h-44 overflow-hidden rounded-r-[2.25rem] border-2 border-sky-400/40 border-l-0 cursor-pointer [transform:skewX(9deg)] origin-bottom-left"
+              onMouseEnter={() => setHoveredSide("right")}
+              onMouseLeave={() => setHoveredSide(null)}
+              className={`menu-lift group relative flex-1 h-44 overflow-hidden rounded-r-[2.25rem] border-2 border-sky-400/40 border-l-0 cursor-pointer [transform:skewX(9deg)] origin-bottom-left${grown ? " menu-grown" : ""}`}
               style={{
                 background: "linear-gradient(225deg, rgba(56,189,248,0.1), rgba(37,99,235,0.3))",
                 boxShadow: "0 16px 50px -14px rgba(56,189,248,0.5), inset 0 1px 0 0 rgba(125,211,252,0.45), inset 0 0 36px rgba(56,189,248,0.12)",
@@ -160,17 +220,10 @@ const Menu = () => {
             >
               <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-sky-300/80 to-transparent" />
               <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300" style={{ background: "radial-gradient(ellipse at 25% 10%, rgba(56,189,248,0.4), transparent 60%)" }} />
+              <PanelAtmosphere mote="rgba(186,230,253,0.92)" />
               <div className="relative z-10 h-full flex items-center justify-center pl-36 pr-8 [transform:skewX(-9deg)]">
                 <h3 className="text-[30px] font-black text-white tracking-tight leading-none drop-shadow-[0_1px_8px_rgba(56,189,248,0.5)]">Search Songs</h3>
               </div>
-              {/* energy charge — fills the border from the inner (circle) edge outward */}
-              {pulse > 0 && (
-                <div
-                  key={pulse}
-                  className="energy-trace energy-trace-right absolute inset-0 rounded-r-[2.25rem] border-4 border-l-0 pointer-events-none z-20"
-                  style={{ borderColor: "#dff1ff" }}
-                />
-              )}
             </button>
           </div>
 
@@ -207,7 +260,7 @@ const Menu = () => {
                   {step.label}
                 </span>
                 <p className="text-[12px] text-white/40 leading-relaxed mt-2 max-w-[16rem] group-hover:text-white/55 transition-colors">
-                  {step.desc}
+                  {renderDesc(step.desc, step.sponsor)}
                 </p>
               </div>
             ))}
@@ -218,7 +271,7 @@ const Menu = () => {
         <div className="mt-24 pt-10 flex flex-col items-center gap-5">
           <span className="text-[9px] font-bold uppercase tracking-[0.4em] text-white/25">Powered by</span>
 
-          {/* glossy partner bar — clean text, no colored chips */}
+          {/* glossy partner bar — each partner in its own brand colour */}
           <div
             className="relative flex items-center rounded-full px-7 py-3 border border-white/[0.08] backdrop-blur-xl"
             style={{
@@ -229,9 +282,9 @@ const Menu = () => {
             {/* top sheen */}
             <div className="absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent rounded-full" />
 
-            <span className="text-[12px] font-bold tracking-wide text-white/60 hover:text-white/90 transition-colors cursor-default">Musixmatch</span>
+            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#ff6050" }}>Musixmatch</span>
             <span className="mx-4 h-3.5 w-px bg-white/15" />
-            <span className="text-[12px] font-bold tracking-wide text-white/60 hover:text-white/90 transition-colors cursor-default">LALAL.AI</span>
+            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#f8d231" }}>LALAL.AI</span>
           </div>
         </div>
       </div>
