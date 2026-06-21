@@ -1,8 +1,9 @@
-import { type ChangeEvent } from "react";
+import { type ChangeEvent, useState, useEffect } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { type SavedSong } from "../services/api";
+import { getSong, type SavedSong } from "../services/api";
 import useSpotifyCover from "../hooks/useSpotifyCover";
+import Vinyl from "../components/Vinyl";
 
 interface LocationState {
   trackName?: string;
@@ -20,17 +21,30 @@ const SongLobby = () => {
   const location = useLocation();
   const state = (location.state as LocationState) || {};
 
-  const trackName = state.trackName || "Unknown Song";
-  const artistName = state.artistName || "Unknown Artist";
-  const albumCover = useSpotifyCover(state.albumCover, trackName, artistName);
-  const savedSong = state.savedSong;
+  // Recover the saved song on refresh / shared deep-link, when there's no
+  // navigation state to read — so a library song doesn't degrade to the
+  // "Unknown Song / upload an MP3" prompt for something we already have.
+  const [savedSong, setSavedSong] = useState<SavedSong | undefined>(state.savedSong);
+  useEffect(() => {
+    const id = Number(trackId);
+    if (!Number.isFinite(id) || id <= 0 || savedSong) return;
+    let cancelled = false;
+    getSong(id)
+      .then((s) => { if (!cancelled && s) setSavedSong(s); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [trackId, savedSong]);
+
+  const trackName = savedSong?.track_name || state.trackName || "Unknown Song";
+  const artistName = savedSong?.artist_name || state.artistName || "Unknown Artist";
+  const albumCover = useSpotifyCover(savedSong?.album_cover || state.albumCover, trackName, artistName);
 
   // If the song was already processed before, its audio lives in the library
   // and we can jump straight into singing. Otherwise we need an MP3 first.
   const hasAudio = !!(savedSong?.audio_url || savedSong?.lead_vocals_url);
 
   const goSing = (extra: Record<string, unknown> = {}) =>
-    navigate(`/sing/${trackId}`, { state: { ...state, ...extra } });
+    navigate(`/sing/${trackId}`, { state: { ...state, savedSong, ...extra } });
 
   const handleFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -52,7 +66,7 @@ const SongLobby = () => {
         {albumCover ? (
           <img src={albumCover} alt="" className="w-32 h-32 rounded-2xl object-cover border border-white/10 shadow-2xl shadow-black/50 mb-6" />
         ) : (
-          <div className="w-32 h-32 rounded-2xl bg-gradient-to-br from-sky-500/15 to-blue-500/10 border border-white/10 flex items-center justify-center text-4xl text-white/20 mb-6">&#9835;</div>
+          <Vinyl className="w-32 h-32 rounded-2xl border border-white/10 shadow-2xl shadow-black/50 mb-6" />
         )}
 
         <h1 className="text-3xl font-extrabold tracking-tight mb-1.5">{trackName}</h1>
