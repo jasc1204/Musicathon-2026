@@ -3,7 +3,7 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Lyrics from "../components/Lyrics";
 import PitchTracker from "../components/PitchTracker";
 import usePitchAnalysis from "../hooks/usePitchAnalysis";
-import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadAudio, saveSong, saveTake } from "../services/api";
+import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadAudio, saveSong, saveTake, mediaUrl } from "../services/api";
 import { NoteEvent, LyricSegment, freqToCentsOffset, formatTime } from "../utils/music";
 import { analyzeVocals } from "../utils/analyzeVocals";
 import { scoreTake } from "../utils/scoreTake";
@@ -175,7 +175,7 @@ const SongPlaying = (): React.ReactElement => {
       setPipelineProgress(saved.lead_vocals_url ? "Loading saved lead vocals..." : "Loading saved audio...");
 
       try {
-        const notes = await analyzeVocals(audioUrl);
+        const notes = await analyzeVocals(mediaUrl(audioUrl));
         setTargetNotes(notes);
         setPipelinePercent(100);
         setPipelineStage("ready");
@@ -344,7 +344,7 @@ const SongPlaying = (): React.ReactElement => {
       setPipelineStage("analyzing");
       setPipelinePercent(85);
       setPipelineProgress(leadVocalsUrl ? "Analyzing lead vocals for notes..." : "Analyzing original audio for notes...");
-      const notes = await analyzeVocals(analyzeUrl);
+      const notes = await analyzeVocals(mediaUrl(analyzeUrl));
       setTargetNotes(notes);
 
       setPipelinePercent(100);
@@ -939,7 +939,7 @@ return (
       {audioSource && (
         <audio
           ref={audioElementRef}
-          src={audioMode === "instrumental" && noVocalsUrl ? noVocalsUrl : audioSource}
+          src={mediaUrl(audioMode === "instrumental" && noVocalsUrl ? noVocalsUrl : audioSource)}
           onLoadedMetadata={handleLoadedMetadata}
           onEnded={handleSongEnded}
           className="hidden"
