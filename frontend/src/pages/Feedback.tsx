@@ -662,7 +662,7 @@ const Feedback = () => {
                 <p className="text-[9px] font-bold uppercase tracking-wider text-sky-300/60 mb-1">Try this</p>
                 <p className="text-[13px] text-white/70 leading-relaxed">{coach.drill}</p>
               </div>
-              <p className="mt-2.5 text-[9px] text-white/20">Voice by ElevenLabs</p>
+              <p className="mt-2.5 text-[9px] font-bold uppercase tracking-[0.25em] text-white/20">Analysis by <span className="text-white/55">Claude</span> · Voice by <span className="text-white/55">ElevenLabs</span></p>
               {insights?.highlights?.worstLine?.text && (
                 <button
                   onClick={() => {
