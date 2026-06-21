@@ -81,7 +81,7 @@ export const getLyrics = (trackId: number) =>
   }>(`/musixmatch/lyrics?track_id=${trackId}`);
 
 export const getSpotifyCover = (track: string, artist: string) =>
-  fetchApi<{ cover: string | null }>(
+  fetchApi<{ cover: string | null; status?: "ok" | "not_found" | "error" }>(
     `/spotify/cover?track=${encodeURIComponent(track)}&artist=${encodeURIComponent(artist)}`
   );
 
