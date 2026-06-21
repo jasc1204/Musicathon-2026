@@ -10,12 +10,10 @@ import SongSearch from "./pages/SongSearch";
 import Feedback from "./pages/Feedback";
 
 function RootRedirect() {
-  // Land returning visitors on the menu and newcomers on login. Client-side only
-  // — there's no server auth in this build; this just routes the entry point so
-  // the deployed site never opens to a blank screen.
-  let authed = false;
-  try { authed = !!localStorage.getItem("user"); } catch { /* storage blocked */ }
-  return <Navigate to={authed ? "/menu" : "/login"} replace />;
+  // No server auth in this build and the library is shared, so there's nothing to
+  // gate on — open everyone straight on the menu. Login/register stay reachable by
+  // URL (and via the ProfileBar "Log out") for anyone who wants to set a name.
+  return <Navigate to="/menu" replace />;
 }
 
 function App() {
