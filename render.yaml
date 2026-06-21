@@ -1,0 +1,60 @@
+# Render Blueprint — everything on Render, two services:
+#   musicathon-api : FastAPI backend (always-on) + a persistent disk for the
+#                    SQLite DB, uploaded audio, and generated voice clips
+#   musicathon-web : the React frontend, served from Render's static CDN
+#
+# One-click: push this repo to GitHub, then Render -> New + -> Blueprint -> pick
+# the repo. After the first deploy, set the secret env vars (your API keys) on the
+# API service, set VITE_API_BASE on the web service to the API's URL, and redeploy
+# the web service. If the blueprint ever errors, DEPLOY.md has reliable manual steps.
+
+services:
+  - type: web
+    name: musicathon-api
+    runtime: python
+    rootDir: backend
+    plan: starter            # always-on, no cold starts (~$7/mo)
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    disk:
+      name: data
+      mountPath: /var/data   # holds songs.db + uploads + voice cache
+      sizeGB: 1
+    envVars:
+      - key: DATA_DIR
+        value: /var/data
+      - key: PYTHON_VERSION
+        value: "3.12"
+      # --- secrets: set these in the dashboard, NOT in git ---
+      - key: MUSIXMATCH_API_KEY
+        sync: false
+      - key: LALAL_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_CLIENT_SECRET
+        sync: false
+
+  - type: web
+    name: musicathon-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    # SPA fallback so client-side routes (/menu, /song/123, ...) work on refresh
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      # Set to the API service URL (e.g. https://musicathon-api.onrender.com)
+      # after the first deploy, then redeploy so it's baked into the build.
+      - key: VITE_API_BASE
+        sync: false
