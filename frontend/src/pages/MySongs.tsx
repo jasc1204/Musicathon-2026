@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { getSongsStats, deleteSong, type SongStats, type UserRange } from "../services/api";
 import useSpotifyCover from "../hooks/useSpotifyCover";
+import Vinyl from "../components/Vinyl";
 
 const getScoreColor = (score: number) => {
   if (score >= 80) return "#4ade80";
@@ -67,27 +68,6 @@ const BASE_SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "az", label: "A – Z" },
 ];
 
-const StatChip = ({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: React.ReactNode;
-  accent?: boolean;
-}) => (
-  <div
-    className={`rounded-xl border px-3.5 py-2 min-w-[80px] ${
-      accent ? "bg-sky-500/[0.08] border-sky-400/20" : "bg-white/[0.025] border-white/[0.06]"
-    }`}
-  >
-    <div className={`text-lg font-black tabular-nums leading-none ${accent ? "text-sky-200" : "text-white"}`}>
-      {value}
-    </div>
-    <div className="text-[10px] uppercase tracking-wider text-white/35 mt-1">{label}</div>
-  </div>
-);
-
 const SongCard = ({
   song,
   userRange,
@@ -113,16 +93,14 @@ const SongCard = ({
     <div className="lib-card-in" style={{ animationDelay: `${Math.min(index, 12) * 45}ms` }}>
     <div
       onClick={onOpen}
-      className="group relative rounded-2xl border border-white/5 bg-white/[0.025] hover:bg-white/[0.06] hover:border-sky-400/20 p-4 cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:shadow-[0_18px_44px_-20px_rgba(56,189,248,0.5)]"
+      className="group relative rounded-2xl border border-white/10 bg-white/[0.025] hover:bg-white/[0.06] hover:border-white/20 p-4 cursor-pointer transition-[transform,background-color,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:shadow-[0_18px_44px_-20px_rgba(56,189,248,0.5)]"
     >
       <div className="flex items-start gap-4">
         <div className="w-16 h-16 rounded-lg bg-gradient-to-br from-sky-500/20 to-blue-500/20 flex items-center justify-center shrink-0 overflow-hidden">
           {cover ? (
             <img src={cover} alt="" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
           ) : (
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-sky-300/60">
-              <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-            </svg>
+            <Vinyl className="w-full h-full" />
           )}
         </div>
         <div className="flex-1 min-w-0">
@@ -244,18 +222,6 @@ const MySongs = () => {
     [songs, userRange],
   );
 
-  // Headline stats for the hero strip — performance numbers the filter row
-  // below doesn't already show (it covers the counts), so nothing repeats.
-  const summary = useMemo(() => {
-    const sung = songs.filter((s) => s.best_score != null);
-    const totalTakes = songs.reduce((n, s) => n + s.take_count, 0);
-    const avgBest = sung.length
-      ? Math.round(sung.reduce((n, s) => n + (s.best_score ?? 0), 0) / sung.length)
-      : null;
-    const best = sung.length ? Math.max(...sung.map((s) => s.best_score ?? 0)) : null;
-    return { totalTakes, avgBest, best };
-  }, [songs]);
-
   const filters = useMemo<{ key: FilterKey; label: string; count: number }[]>(() => {
     const base: { key: FilterKey; label: string; count: number }[] = [
       { key: "all", label: "All", count: counts.all },
@@ -314,14 +280,12 @@ const MySongs = () => {
   }, [userRange]);
 
   return (
-    <div className="relative bg-[#0a0a0f] w-full min-h-screen text-white overflow-hidden">
-      {/* Ambient lighting behind the WHOLE page — orbs fade by their own radial
-          falloff (no clipping band), so the glow never cuts off with a hard seam.
-          Matches the search page. */}
+    <div className="relative bg-[#06080e] w-full min-h-screen text-white overflow-hidden">
+      {/* Calm, elegant dark-blue wash — a quiet gradient instead of drifting glow
+          orbs, with just a whisper of sky at the very top. Matches the search page. */}
       <div className="pointer-events-none absolute inset-0 z-0">
-        <div className="absolute inset-x-0 top-0 h-[680px] bg-gradient-to-b from-sky-500/[0.08] via-cyan-500/[0.02] to-transparent" />
-        <div className="absolute -top-24 -right-16 w-[600px] h-[600px] rounded-full bg-sky-500/10 blur-[140px] orb-drift-a" />
-        <div className="absolute top-40 -left-20 w-[480px] h-[480px] rounded-full bg-blue-600/10 blur-[150px] orb-drift-b" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0c1626] via-[#080d18] to-[#06080e]" />
+        <div className="absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(80%_100%_at_50%_0%,rgba(56,189,248,0.06),transparent_70%)]" />
       </div>
 
       <div className="relative z-10">
@@ -331,7 +295,7 @@ const MySongs = () => {
           {loading && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="rounded-2xl border border-white/5 bg-white/[0.025] p-4">
+                <div key={i} className="rounded-2xl border border-white/10 bg-white/[0.025] p-4">
                   <div className="flex items-start gap-4">
                     <div className="w-16 h-16 rounded-lg bg-white/[0.05] animate-pulse" />
                     <div className="flex-1 space-y-2.5">
@@ -368,65 +332,44 @@ const MySongs = () => {
 
         {!loading && songs.length > 0 && (
           <>
-            {/* Hero */}
+            {/* Hero — just the title + range; per-card stats make an aggregate
+                strip redundant. leading/pb give descenders (the "y") room so the
+                gradient clip doesn't crop them. */}
             <div className="mb-7">
               <div className="flex items-center gap-4">
-                <div className="min-w-0">
-                  <h1 className="text-3xl font-black tracking-tight leading-none bg-gradient-to-r from-white via-sky-100 to-sky-300/80 bg-clip-text text-transparent">
-                    Your Library
-                  </h1>
-                </div>
-                {userRange && (
-                  <span className="ml-auto self-center text-[11px] px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.07] text-white/45 inline-flex items-center gap-1.5">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-sky-300/70"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /></svg>
-                    Your range <span className="text-sky-200 font-semibold">{userRange.low_note}–{userRange.high_note}</span>
-                  </span>
-                )}
-              </div>
-
-              {/* live stat strip */}
-              <div className="flex flex-wrap items-stretch gap-2.5 mt-5">
-                <StatChip label="Takes" value={summary.totalTakes} accent />
-                <StatChip label="Avg score" value={summary.avgBest ?? "—"} />
-                <StatChip label="Best score" value={summary.best ?? "—"} />
-                {/* live equalizer so the strip reads as "alive", not static */}
-                <div className="ml-auto self-center hidden sm:flex items-end gap-[3px] h-7 pr-1 opacity-60">
-                  {Array.from({ length: 7 }).map((_, i) => (
-                    <span key={i} className="eq-bar" />
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Toolbar: search + sort */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
-              <div className="relative flex-1 max-w-sm">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25"><circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" /></svg>
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search your songs..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.07] text-sm text-white placeholder:text-white/25 focus:outline-none focus:border-sky-400/40 transition-colors"
-                />
-              </div>
-              <div className="flex items-center gap-2 sm:ml-auto">
-                <span className="text-[11px] text-white/30">Sort</span>
-                <div className="relative">
-                  <select
-                    value={sort}
-                    onChange={(e) => setSort(e.target.value as SortKey)}
-                    className="appearance-none bg-white/[0.04] border border-white/[0.08] rounded-xl pl-3 pr-8 py-2 text-sm text-white/70 cursor-pointer hover:bg-white/[0.06] focus:outline-none focus:border-sky-400/40 transition-colors [&>option]:bg-[#12121a] [&>option]:text-white"
-                  >
-                    {sortOptions.map((o) => (
-                      <option key={o.key} value={o.key}>{o.label}</option>
+                <h1 className="text-3xl font-black tracking-tight leading-[1.2] pb-1 text-white drop-shadow-[0_2px_14px_rgba(125,211,252,0.15)]">
+                  My Library
+                </h1>
+                <div className="ml-auto flex items-center gap-3">
+                  {/* live equalizer keeps the header feeling alive */}
+                  <div className="hidden sm:flex items-end gap-[3px] h-6 opacity-60">
+                    {Array.from({ length: 7 }).map((_, i) => (
+                      <span key={i} className="eq-bar" />
                     ))}
-                  </select>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/30 pointer-events-none"><path d="M6 9l6 6 6-6" /></svg>
+                  </div>
+                  {userRange && (
+                    <span className="text-[11px] px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.07] text-white/45 inline-flex items-center gap-1.5">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-sky-300/70"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /></svg>
+                      My range <span className="text-sky-200 font-semibold">{userRange.low_note}–{userRange.high_note}</span>
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* Filter pills */}
+            {/* Search — same underline vibe as the Search page, but icon-left
+                and its own placeholder so the two pages stay distinct. */}
+            <div className="relative mb-4">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30"><circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" /></svg>
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search your songs..."
+                className="w-full pl-11 pr-4 py-3.5 rounded-t-lg bg-black/30 border-b-2 border-white/10 text-base text-white placeholder:text-white/20 focus:outline-none focus:border-sky-400/60 focus:bg-black/40 transition-all"
+              />
+            </div>
+
+            {/* Status filters (left) + sort (right) — My Library's own controls */}
             <div className="flex items-center gap-2 mb-6 flex-wrap">
               {filters.map((f) => {
                 const active = filter === f.key;
@@ -445,6 +388,21 @@ const MySongs = () => {
                   </button>
                 );
               })}
+              <div className="flex items-center gap-2 ml-auto">
+                <span className="text-[11px] text-white/30">Sort</span>
+                <div className="relative">
+                  <select
+                    value={sort}
+                    onChange={(e) => setSort(e.target.value as SortKey)}
+                    className="appearance-none bg-white/[0.04] border border-white/[0.08] rounded-xl pl-3 pr-8 py-2 text-sm text-white/70 cursor-pointer hover:bg-white/[0.06] focus:outline-none focus:border-sky-400/40 transition-colors [&>option]:bg-[#12121a] [&>option]:text-white"
+                  >
+                    {sortOptions.map((o) => (
+                      <option key={o.key} value={o.key}>{o.label}</option>
+                    ))}
+                  </select>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/30 pointer-events-none"><path d="M6 9l6 6 6-6" /></svg>
+                </div>
+              </div>
             </div>
 
             {visible.length === 0 ? (
