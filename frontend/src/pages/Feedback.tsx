@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Navbar from "../components/Navbar";
 import PitchReplayLane, { type LaneMarker } from "../components/PitchReplayLane";
+import Vinyl from "../components/Vinyl";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
-import { getTake, listTakes, type SavedSong, type TakeData } from "../services/api";
+import { getTake, listTakes, getCoachVoiceFeedback, type SavedSong, type TakeData } from "../services/api";
 import { centsDescriptor, type NoteEvent } from "../utils/music";
 import type { TakeScore, ProblemSpot } from "../utils/scoreTake";
 import { getHighlights, getPitchTendency, getRangeCoverage, getProgressDelta } from "../utils/feedbackInsights";
@@ -127,6 +128,14 @@ const Feedback = () => {
   const [loadedTargetNotes, setLoadedTargetNotes] = useState<NoteEvent[]>([]);
   const [allTakes, setAllTakes] = useState<TakeData[]>([]);
   const [coach, setCoach] = useState<CoachSummary | null>(null);
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [openLine, setOpenLine] = useState<number | null>(null);
+
+  // Coach voice — ElevenLabs reads the coach's notes aloud
+  const [coachAudioUrl, setCoachAudioUrl] = useState("");
+  const [coachVoiceLoading, setCoachVoiceLoading] = useState(false);
+  const [coachVoicePlaying, setCoachVoicePlaying] = useState(false);
+  const coachVoiceRef = useRef<HTMLAudioElement | null>(null);
 
   // Replay engine (single shared audio element + rAF)
   const [replay, setReplay] = useState<{ key: string; start: number; end: number } | null>(null);
@@ -214,7 +223,6 @@ const Feedback = () => {
   const animatedPitch = useAnimatedValue(takeScore.pitch_score, 1000, 500);
   const animatedStability = useAnimatedValue(takeScore.stability_score, 1000, 600);
   const animatedTiming = useAnimatedValue(takeScore.timing_score, 1000, 700);
-  const animatedVibrato = useAnimatedValue(takeScore.vibrato_pct, 1000, 800);
 
   const noMicData = takeScore.pitch_score === 0
     && takeScore.timing_score === 0
@@ -319,9 +327,47 @@ const Feedback = () => {
       topProblem: problemSpots[0] ?? null,
     });
     let cancelled = false;
-    getCoachSummary(input).then((c) => { if (!cancelled) setCoach(c); }).catch(() => {});
+    setCoach(null);
+    setCoachLoading(true);
+    getCoachSummary(input)
+      .then((c) => { if (!cancelled) setCoach(c); })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setCoachLoading(false); });
     return () => { cancelled = true; };
   }, [insights, takeScore, noMicData, songTitle, artistName, duration, problemSpots, segmentScores.length]);
+
+  // New coach notes → drop any previously synthesized voice (e.g. switching takes).
+  useEffect(() => {
+    setCoachAudioUrl("");
+    setCoachVoicePlaying(false);
+    if (coachVoiceRef.current) coachVoiceRef.current.pause();
+  }, [coach?.headline, coach?.summary, coach?.drill]);
+
+  const handlePlayCoachVoice = useCallback(async () => {
+    const el = coachVoiceRef.current;
+    if (!coach || !el) return;
+    if (coachVoicePlaying) { el.pause(); return; }
+    stopReplay(); // don't overlap with the song/mic replay
+    if (coachAudioUrl) {
+      try { el.currentTime = 0; } catch { /* ignore */ }
+      el.play().catch(() => setCoachVoicePlaying(false));
+      return;
+    }
+    try {
+      setCoachVoiceLoading(true);
+      const text = `${coach.headline} ${coach.summary} ${coach.drill}`;
+      const { audio_url } = await getCoachVoiceFeedback(text);
+      if (!audio_url) return; // ElevenLabs not configured on the backend
+      setCoachAudioUrl(audio_url);
+      el.src = audio_url;
+      el.load();
+      await el.play();
+    } catch {
+      /* TTS unavailable — leave the written notes as-is */
+    } finally {
+      setCoachVoiceLoading(false);
+    }
+  }, [coach, coachAudioUrl, coachVoicePlaying, stopReplay]);
 
   const timelineWindow = useMemo(() => {
     if (centsHistory.length > 0) {
@@ -361,7 +407,6 @@ const Feedback = () => {
       tips.push("Pitch wavered on held notes. Practice sustaining a single tone.");
     }
     if (takeScore.timing_score < 50) tips.push("Missed some notes entirely. Try singing along with the original first.");
-    if (takeScore.vibrato_pct < 15) tips.push(`Only ${takeScore.vibrato_pct}% of singing time had vibrato. Add gentle oscillation on long held notes.`);
     const breathRate = duration > 0 ? takeScore.breath_gaps / (duration / 60) : takeScore.breath_gaps;
     if (breathRate > 2) tips.push(`${takeScore.breath_gaps} long pauses — work on breath support to stay in the phrase.`);
     return tips;
@@ -484,7 +529,6 @@ const Feedback = () => {
                     { label: "Pitch Accuracy", value: animatedPitch, raw: takeScore.pitch_score },
                     { label: "Steadiness", value: animatedStability, raw: takeScore.stability_score },
                     { label: "Timing", value: animatedTiming, raw: takeScore.timing_score },
-                     { label: "Vibrato", value: animatedVibrato, raw: takeScore.vibrato_pct },
                   ].map((s) => (
                     <div key={s.label} className="group">
                       <div className="flex items-center justify-between mb-1">
@@ -534,7 +578,7 @@ const Feedback = () => {
               {albumCover ? (
                 <img src={albumCover} alt="" className="w-12 h-12 rounded-lg object-cover" />
               ) : (
-                <div className="w-12 h-12 rounded-lg bg-white/5 flex items-center justify-center text-lg text-white/20">&#9835;</div>
+                <Vinyl className="w-12 h-12 rounded-lg" />
               )}
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold text-white/80 truncate">{songTitle}</p>
@@ -568,23 +612,57 @@ const Feedback = () => {
         <div className="flex-1 p-6 lg:p-8">
           <audio ref={replayAudioRef} preload="auto" style={{ display: "none" }} />
 
+          {/* Coach's Notes — loading */}
+          {coachLoading && !coach && !noMicData && (
+            <div className="mb-6 rounded-2xl border border-sky-400/15 bg-gradient-to-br from-sky-500/[0.07] via-sky-500/[0.02] to-transparent p-5">
+              <div className="flex items-center gap-2.5 mb-3">
+                <p className="text-[10px] uppercase tracking-[0.2em] text-sky-200/60 font-semibold">Coach's Notes</p>
+                <span className="w-3.5 h-3.5 border-2 border-sky-300/50 border-t-transparent rounded-full animate-spin" />
+                <span className="text-[11px] text-white/35">Reviewing your take…</span>
+              </div>
+              <div className="space-y-2 animate-pulse">
+                <div className="h-3.5 w-2/3 rounded bg-white/10" />
+                <div className="h-3 w-full rounded bg-white/[0.06]" />
+                <div className="h-3 w-5/6 rounded bg-white/[0.06]" />
+              </div>
+            </div>
+          )}
+
           {/* Coach's Notes */}
           {coach && !noMicData && (
             <div className="mb-6 rounded-2xl border border-sky-400/15 bg-gradient-to-br from-sky-500/[0.07] via-sky-500/[0.02] to-transparent p-5">
-              <div className="flex items-center gap-2 mb-2.5">
-                <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/20 flex items-center justify-center">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-sky-300">
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" />
-                  </svg>
-                </span>
+              <audio
+                ref={coachVoiceRef}
+                style={{ display: "none" }}
+                onPlay={() => setCoachVoicePlaying(true)}
+                onPause={() => setCoachVoicePlaying(false)}
+                onEnded={() => setCoachVoicePlaying(false)}
+              />
+              <div className="flex items-center gap-2.5 mb-2.5">
                 <p className="text-[10px] uppercase tracking-[0.2em] text-sky-200/60 font-semibold">Coach's Notes</p>
+                <button
+                  onClick={handlePlayCoachVoice}
+                  disabled={coachVoiceLoading}
+                  title="Hear your coach read this aloud — voice by ElevenLabs"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 text-[11px] font-semibold transition-colors disabled:opacity-60"
+                >
+                  {coachVoiceLoading ? (
+                    <span className="w-3 h-3 border-2 border-sky-200/60 border-t-transparent rounded-full animate-spin" />
+                  ) : coachVoicePlaying ? (
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                  ) : (
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
+                  )}
+                  {coachVoiceLoading ? "Synthesizing…" : coachVoicePlaying ? "Stop" : "Listen"}
+                </button>
               </div>
               <p className="text-[15px] font-bold text-white/90 leading-snug mb-2">{coach.headline}</p>
               <p className="text-[13px] text-white/55 leading-relaxed mb-4">{coach.summary}</p>
-              <div className="rounded-xl bg-white/[0.04] border border-white/[0.06] p-3 flex items-start gap-3">
-                <span className="flex-shrink-0 text-[9px] font-bold uppercase tracking-wider text-sky-200/70 bg-sky-500/15 border border-sky-400/20 rounded-md px-2 py-1 mt-0.5">Try this</span>
-                <p className="text-[13px] text-white/70 leading-relaxed flex-1">{coach.drill}</p>
+              <div className="rounded-xl bg-white/[0.03] p-3">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-sky-300/60 mb-1">Try this</p>
+                <p className="text-[13px] text-white/70 leading-relaxed">{coach.drill}</p>
               </div>
+              <p className="mt-2.5 text-[9px] text-white/20">Voice by ElevenLabs</p>
               {insights?.highlights?.worstLine?.text && (
                 <button
                   onClick={() => {
@@ -739,14 +817,30 @@ const Feedback = () => {
                 {segmentScores.map((seg, i) => {
                   const segProblems = problemsBySegment[i] || [];
                   const isActive = replay?.key === `line-${i}`;
+                  const isOpen = openLine === i;
                   const laneKey = `line-${i}`;
+                  const lineScore = (seg.pitch_score + seg.stability_score + seg.timing_score) / 3;
+                  const lineColor = getScoreColor(lineScore);
+                  const canCompare = !!micRecordingUrl && !!audioSource;
                   return (
-                    <div key={i} className="rounded-xl bg-white/[0.015] px-3 py-2">
+                    <div
+                      key={i}
+                      className="relative rounded-xl pl-4 pr-3 py-2 transition-all duration-200"
+                      style={{
+                        background: isOpen ? "rgba(56,189,248,0.06)" : "rgba(255,255,255,0.015)",
+                        boxShadow: isActive
+                          ? "0 0 0 1px rgba(56,189,248,0.35), 0 0 18px rgba(56,189,248,0.18)"
+                          : isOpen ? "0 0 0 1px rgba(56,189,248,0.15)" : "none",
+                      }}
+                    >
+                      {/* Score heatmap edge */}
+                      <span className="absolute left-1 top-2 bottom-2 w-1 rounded-full" style={{ background: lineColor, opacity: 0.7 }} />
                       <div className="flex items-center gap-3 min-w-0">
                         {/* Play chevron */}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
+                            setOpenLine(i);
                             if (isActive) { stopReplay(); return; }
                             startReplay(laneKey, seg.start, seg.end);
                           }}
@@ -791,16 +885,35 @@ const Feedback = () => {
                           </span>
                         )}
                       </div>
-                      {/* Problem details */}
-                      {isActive && segProblems.length > 0 && (
-                        <div className="mt-1.5 ml-[196px] space-y-1">
-                          {segProblems.map((spot, pi) => (
-                            <div key={pi} className="flex items-center gap-2 py-0.5">
-                              <ProblemIcon type={spot.type} />
-                              <span className="text-[9px] font-mono text-white/40 tabular-nums">{formatTime(spot.time)}</span>
-                              <span className="text-[10px] text-white/50">{spot.detail}</span>
+                      {/* Expanded controls + problem details (on the open line) */}
+                      {isOpen && (canCompare || segProblems.length > 0) && (
+                        <div className="mt-2 ml-[44px] space-y-2">
+                          {canCompare && (
+                            <div className="flex items-center gap-2">
+                              <span className="text-[9px] uppercase tracking-wider text-white/25">Hear</span>
+                              <div className="flex text-[10px] rounded-lg overflow-hidden border border-white/[0.06]">
+                                <button
+                                  onClick={() => { setReplaySource("mic"); startReplay(laneKey, seg.start, seg.end, "mic"); }}
+                                  className={`px-2.5 py-1 transition-colors ${replaySource === "mic" ? "bg-white/10 text-white/80" : "text-white/30 hover:text-white/50"}`}
+                                >Mic</button>
+                                <button
+                                  onClick={() => { setReplaySource("original"); startReplay(laneKey, seg.start, seg.end, "original"); }}
+                                  className={`px-2.5 py-1 transition-colors ${replaySource === "original" ? "bg-white/10 text-white/80" : "text-white/30 hover:text-white/50"}`}
+                                >Song</button>
+                              </div>
                             </div>
-                          ))}
+                          )}
+                          {segProblems.length > 0 && (
+                            <div className="space-y-1">
+                              {segProblems.map((spot, pi) => (
+                                <div key={pi} className="flex items-center gap-2 py-0.5">
+                                  <ProblemIcon type={spot.type} />
+                                  <span className="text-[9px] font-mono text-white/40 tabular-nums">{formatTime(spot.time)}</span>
+                                  <span className="text-[10px] text-white/50">{spot.detail}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
