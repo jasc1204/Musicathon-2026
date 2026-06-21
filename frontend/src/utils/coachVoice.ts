@@ -90,7 +90,7 @@ function buildDrill(i: CoachInput): string {
         return `You ran a touch sharp — aim a hair lower and relax your throat on the high notes.`;
       if (i.tendency?.direction === "flat")
         return `You ran a touch flat — give the high notes more breath support to lift them into place.`;
-      return `You're in great shape — try a harder song, or add gentle vibrato on the long held notes.`;
+      return `You're in great shape — try a harder song, or focus on clean, confident note attacks.`;
   }
 }
 
@@ -130,21 +130,28 @@ export function localCoachSummary(i: CoachInput): CoachSummary {
   return { headline: buildHeadline(i), summary: buildSummary(i), drill: buildDrill(i) };
 }
 
-// ─── Swap-in point for the Claude API ──────────────────────────────────────────
-// This is intentionally async so the UI never has to change when you upgrade.
-// To use real AI later, replace the body with a call to a backend endpoint that
-// asks Claude to write the coaching text and returns the SAME shape, e.g.:
-//
-//   const res = await fetch("/api/coach/summary", {
-//     method: "POST",
-//     headers: { "Content-Type": "application/json" },
-//     body: JSON.stringify(input),
-//   });
-//   if (res.ok) return res.json();      // { headline, summary, drill }
-//   return localCoachSummary(input);    // fall back to free version on error
-//
-// (Keep the API key on the backend — never call Anthropic from the browser.)
-// Nothing in Feedback.tsx changes.
+// ─── Coach voice: Claude writes the words, ElevenLabs reads them aloud ──────────
+// Async so the UI never changes. Asks the backend (which holds the Anthropic key —
+// never call Anthropic from the browser) to write the coaching text, and falls back
+// to the free templated coach on ANY error so the page always renders something.
 export async function getCoachSummary(input: CoachInput): Promise<CoachSummary> {
+  try {
+    const res = await fetch("/api/coach/summary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      // Guard against degenerate output (e.g. a one-char "x" field): require each
+      // part to be substantial, else fall back to the templated coach below.
+      const ok = (s: unknown) => typeof s === "string" && s.trim().length >= 10;
+      if (ok(data?.headline) && ok(data?.summary) && ok(data?.drill)) {
+        return { headline: data.headline.trim(), summary: data.summary.trim(), drill: data.drill.trim() };
+      }
+    }
+  } catch {
+    /* network/API error — fall back to the built-in coach below */
+  }
   return localCoachSummary(input);
 }
