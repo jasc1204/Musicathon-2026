@@ -1,6 +1,6 @@
 import { NoteEvent } from "../utils/music";
 
-const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "A", "A#", "B"];
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const YIN_THRESHOLD = 0.20;
 const MIN_FREQ = 80;
 const MAX_FREQ = 900;
