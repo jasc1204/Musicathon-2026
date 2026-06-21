@@ -28,6 +28,9 @@ const usePitchAnalysis = () => {
     pitchHistory: [] as PitchRecord[],
     centsHistory: [] as PitchHistoryPoint[],
     currentPitchRecord: null as PitchRecord | null,
+    // Sample count for the in-progress record, so its cents_off can be kept as a
+    // running mean over the whole held note instead of just the last frame.
+    currentCount: 0,
   });
 
   const recordPitch = useCallback((data: PitchData, targetNote: NoteEvent | null) => {
@@ -43,8 +46,12 @@ const usePitchAnalysis = () => {
       });
 
       if (s.currentPitchRecord && s.currentPitchRecord.note === data.detectedNote) {
+        // Accumulate, don't overwrite: cents_off becomes the average across every
+        // frame the note was held, matching what the dense lane actually shows.
+        s.currentCount++;
+        s.currentPitchRecord.cents_off +=
+          (data.centsOff - s.currentPitchRecord.cents_off) / s.currentCount;
         s.currentPitchRecord.end = now;
-        s.currentPitchRecord.cents_off = data.centsOff;
         s.currentPitchRecord.vibrato = s.currentPitchRecord.vibrato || data.micVibrato;
       } else {
         if (s.currentPitchRecord) {
@@ -57,11 +64,13 @@ const usePitchAnalysis = () => {
           cents_off: data.centsOff,
           vibrato: data.micVibrato,
         };
+        s.currentCount = 1;
       }
     } else {
       if (s.currentPitchRecord) {
         s.pitchHistory.push(s.currentPitchRecord);
         s.currentPitchRecord = null;
+        s.currentCount = 0;
       }
     }
   }, []);
@@ -71,41 +80,22 @@ const usePitchAnalysis = () => {
     if (s.currentPitchRecord) {
       s.pitchHistory.push(s.currentPitchRecord);
       s.currentPitchRecord = null;
+      s.currentCount = 0;
     }
     return s.pitchHistory;
   }, []);
 
   const getCentsHistory = useCallback((): PitchHistoryPoint[] => stateRef.current.centsHistory, []);
 
-  const calculatePitchScore = useCallback((targetNotes: NoteEvent[]): number => {
-    const s = stateRef.current;
-    if (s.pitchHistory.length === 0) return 0;
-    let totalCents = 0;
-    let matched = 0;
-
-    for (const record of s.pitchHistory) {
-      const target = targetNotes.find(
-        (n) => record.start >= n.start && record.end <= n.end
-      );
-      if (target) {
-        totalCents += Math.abs(record.cents_off);
-        matched++;
-      }
-    }
-
-    if (matched === 0) return 0;
-    const avgCents = totalCents / matched;
-    return Math.max(0, Math.min(100, 100 - avgCents));
-  }, []);
-
   const reset = useCallback(() => {
     const s = stateRef.current;
     s.pitchHistory.length = 0;
     s.centsHistory.length = 0;
     s.currentPitchRecord = null;
+    s.currentCount = 0;
   }, []);
 
-  return { recordPitch, finalize, getCentsHistory, calculatePitchScore, reset };
+  return { recordPitch, finalize, getCentsHistory, reset };
 };
 
 export default usePitchAnalysis;
