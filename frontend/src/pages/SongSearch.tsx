@@ -8,6 +8,7 @@ import {
   type SearchSongsParams,
 } from "../services/api";
 import useSpotifyCover from "../hooks/useSpotifyCover";
+import Vinyl from "../components/Vinyl";
 import { useNavigate } from "react-router-dom";
 
 // Blue / cyan / teal / amber album accents — never purple (project palette).
@@ -210,7 +211,7 @@ const SongSearch = () => {
   // ---- Cards ----------------------------------------------------------------
 
   const GridCard = ({ track }: { track: MxmTrack }) => {
-    const [c1, c2] = colorForTrack(track.track_id);
+    const [c1] = colorForTrack(track.track_id);
     const cover = useSpotifyCover(undefined, track.track_name, track.artist_name);
     const [broken, setBroken] = useState(false);
     const badge = syncBadge(track);
@@ -220,7 +221,7 @@ const SongSearch = () => {
     return (
       <button
         onClick={() => handleSelectTrack(track)}
-        className="group relative h-40 rounded-xl overflow-hidden border border-white/[0.06] text-left transition-transform duration-200 hover:-translate-y-1 hover:border-white/20"
+        className="group relative h-40 rounded-xl overflow-hidden border border-white/10 text-left transition-transform duration-200 hover:-translate-y-1 hover:border-white/20"
       >
         {cover && !broken ? (
           <img
@@ -230,14 +231,7 @@ const SongSearch = () => {
             className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
           />
         ) : (
-          <div
-            className="absolute inset-0 flex items-center justify-center"
-            style={{ background: `linear-gradient(135deg, ${c1}33, ${c2}22)` }}
-          >
-            <span className="text-5xl font-black" style={{ color: `${c1}55` }}>
-              {track.track_name.charAt(0).toUpperCase()}
-            </span>
-          </div>
+          <Vinyl className="absolute inset-0" />
         )}
 
         {/* darkening gradient for legible text */}
@@ -296,7 +290,6 @@ const SongSearch = () => {
   };
 
   const ListCard = ({ track }: { track: MxmTrack }) => {
-    const [c1, c2] = colorForTrack(track.track_id);
     const cover = useSpotifyCover(undefined, track.track_name, track.artist_name);
     const [broken, setBroken] = useState(false);
     const badge = syncBadge(track);
@@ -306,7 +299,7 @@ const SongSearch = () => {
     return (
       <button
         onClick={() => handleSelectTrack(track)}
-        className="group w-full flex items-center gap-4 rounded-xl border border-white/[0.05] bg-white/[0.015] hover:bg-white/[0.04] hover:border-white/10 p-2.5 pr-4 text-left transition-all duration-200"
+        className="group w-full flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.015] hover:bg-white/[0.04] hover:border-white/20 p-2.5 pr-4 text-left transition-all duration-200"
       >
         <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 relative">
           {cover && !broken ? (
@@ -317,12 +310,7 @@ const SongSearch = () => {
               className="w-full h-full object-cover"
             />
           ) : (
-            <div
-              className="w-full h-full flex items-center justify-center font-bold text-xl"
-              style={{ background: `linear-gradient(135deg, ${c1}33, ${c2}22)`, color: c1 }}
-            >
-              {track.track_name.charAt(0).toUpperCase()}
-            </div>
+            <Vinyl className="w-full h-full" />
           )}
         </div>
 
@@ -359,7 +347,7 @@ const SongSearch = () => {
     )
   );
 
-  // ---- Reusable osu-style filter row ---------------------------------------
+  // ---- Reusable filter row -------------------------------------------------
 
   const FilterRow = ({ label, children }: { label: string; children: React.ReactNode }) => (
     <div className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3 py-1.5">
@@ -392,15 +380,12 @@ const SongSearch = () => {
   );
 
   return (
-    <div className="relative bg-[#0a0a0f] w-full min-h-screen text-white overflow-hidden">
-      {/* Ambient lighting behind the WHOLE page (not boxed inside the hero) so the
-          navbar, hero and results share one continuous glow. Orbs fade by their own
-          radial falloff — no clipping band — so nothing gets "caught off" at the
-          hero's bottom edge, and the wash carries on down the page. */}
+    <div className="relative bg-[#06080e] w-full min-h-screen text-white overflow-hidden">
+      {/* Calm, elegant dark-blue wash — a quiet gradient instead of drifting glow
+          orbs, with just a whisper of sky at the very top. Matches the library page. */}
       <div className="pointer-events-none absolute inset-0 z-0">
-        <div className="absolute inset-x-0 top-0 h-[680px] bg-gradient-to-b from-sky-500/[0.09] via-cyan-500/[0.025] to-transparent" />
-        <div className="absolute -top-24 -right-10 w-[600px] h-[600px] rounded-full bg-sky-500/10 blur-[140px] orb-drift-a" />
-        <div className="absolute top-40 -left-20 w-[480px] h-[480px] rounded-full bg-blue-600/10 blur-[150px] orb-drift-b" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0c1626] via-[#080d18] to-[#06080e]" />
+        <div className="absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(80%_100%_at_50%_0%,rgba(56,189,248,0.06),transparent_70%)]" />
       </div>
 
       <div className="relative z-10">
@@ -410,8 +395,8 @@ const SongSearch = () => {
         <div className="relative border-b border-white/[0.04]">
           <div className="relative max-w-6xl mx-auto px-8 pt-8 pb-6">
           <div className="mb-5">
-            <p className="text-[10px] uppercase tracking-[0.25em] text-sky-300/60 mb-1.5">Powered by Musixmatch</p>
-            <h1 className="text-3xl font-black tracking-tight leading-none bg-gradient-to-r from-white via-sky-100 to-sky-300/80 bg-clip-text text-transparent">Search</h1>
+            <p className="text-[10px] tracking-wide text-white/30 mb-2">Powered by <span className="font-semibold" style={{ color: "#ff6050" }}>Musixmatch</span></p>
+            <h1 className="text-3xl font-black tracking-tight leading-[1.2] pb-1 text-white drop-shadow-[0_2px_14px_rgba(125,211,252,0.15)]">Search</h1>
           </div>
 
           {/* big keyword box */}
