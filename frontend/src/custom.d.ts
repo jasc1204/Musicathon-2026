@@ -6,7 +6,6 @@ declare module '*.gif';
 declare module '*.mp3';
 declare module '*.mp4';
 declare module '*.svg';
-declare module '*.css';
 declare module '*.css' {
   const src: string;
   export default src;
