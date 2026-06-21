@@ -227,9 +227,6 @@ const Menu = () => {
             </button>
           </div>
 
-          <p className="text-white/40 text-[15px] max-w-md text-center leading-relaxed mt-14">
-            Sing along with synced lyrics, get scored line by line, and actually hear where you shine — and where you drift.
-          </p>
         </div>
 
         {/* How it works */}
@@ -285,6 +282,8 @@ const Menu = () => {
             <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#ff6050" }}>Musixmatch</span>
             <span className="mx-4 h-3.5 w-px bg-white/15" />
             <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#f8d231" }}>LALAL.AI</span>
+            <span className="mx-4 h-3.5 w-px bg-white/15" />
+            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#ffffff" }}>ElevenLabs</span>
           </div>
         </div>
       </div>
