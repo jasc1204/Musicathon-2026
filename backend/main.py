@@ -27,12 +27,16 @@ MUSIXMATCH_BASE = "https://api.musixmatch.com/ws/1.1"
 LALAL_BASE = "https://www.lalal.ai/api/v1"
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
 
-UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
-STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+# Persistent data lives under DATA_DIR. Locally that's the backend folder; in
+# production point it at a mounted disk (e.g. DATA_DIR=/var/data on Render) so the
+# DB, uploads, and generated voice clips survive restarts and redeploys.
+DATA_DIR = os.getenv("DATA_DIR", os.path.dirname(__file__))
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+STATIC_DIR = os.path.join(DATA_DIR, "static")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(STATIC_DIR, exist_ok=True)
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "songs.db")
+DB_PATH = os.path.join(DATA_DIR, "songs.db")
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
