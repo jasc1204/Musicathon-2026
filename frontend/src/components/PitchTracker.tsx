@@ -83,7 +83,7 @@ const PitchTracker = memo(({
       map.set(note, topPad + (1 - pct) * (height - topPad - bottomPad));
     });
     return { visibleRows: sliced, yMap: map };
-  }, [targetNotes, smoothMin, smoothMax]);
+  }, [smoothMin, smoothMax]);
 
   const detectedY = useMemo(() => {
     if (!detectedNote) return null;
