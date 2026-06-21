@@ -133,7 +133,7 @@ const Menu = () => {
       </div>
 
       {/* Minimal top bar — settings + profile; brand + nav live in the bar below */}
-      <div className="relative z-20 flex items-center justify-end gap-1 px-8 py-3">
+      <div className="absolute top-0 right-0 z-30 flex items-center justify-end gap-1 px-8 py-3">
         <button
           onClick={() => setSettingsOpen(true)}
           className="p-2 rounded-lg text-white/40 hover:text-white/80 hover:bg-white/5 transition-colors"
@@ -149,9 +149,9 @@ const Menu = () => {
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
-      <div className="relative z-10 max-w-5xl mx-auto px-8 pt-10 pb-20">
+      <div className="relative z-10 max-w-5xl mx-auto px-8 pb-20">
         {/* Central menu bar — vertically centered focal point */}
-        <div className="relative flex flex-col items-center justify-center min-h-[calc(100vh-7rem)] mb-24">
+        <div className="relative flex flex-col items-center justify-center min-h-screen mb-24">
           <div className="relative flex items-center justify-center w-full max-w-5xl">
             {/* left segment — My Songs (frosted blue-white panel) */}
             <button
