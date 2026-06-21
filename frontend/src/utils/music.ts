@@ -11,10 +11,19 @@ export const noteToFreq = (note: string): number | null => {
   return 440 * Math.pow(2, (midi - 69) / 12);
 };
 
+// Fold a cents offset into the nearest octave, i.e. the range [-600, +600].
+// Pitch detectors (and singers) frequently land an octave away from the target
+// while singing the correct pitch class. An un-folded offset reads as ~±1200¢
+// — scored as catastrophically off and drawn as a flat line pinned to the floor
+// of the lane — even though the note is "right". Folding only changes values
+// beyond 6 semitones, so ordinary in-tune singing is untouched.
+export const foldCentsToOctave = (cents: number): number =>
+  cents - 1200 * Math.round(cents / 1200);
+
 export const freqToCentsOffset = (freq: number, targetNote: string): number => {
   const target = noteToFreq(targetNote);
   if (!Number.isFinite(freq) || freq <= 0 || target === null || target <= 0) return 0;
-  return Math.round(1200 * Math.log2(freq / target));
+  return foldCentsToOctave(Math.round(1200 * Math.log2(freq / target)));
 };
 
 // Turn a raw cents-offset into plain language a singer actually understands.
