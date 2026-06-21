@@ -1,4 +1,4 @@
-import { useMemo, useRef, useEffect } from "react";
+import { useMemo, useRef, useEffect, memo } from "react";
 
 interface LyricSegment {
   start: number;
@@ -113,4 +113,7 @@ const Lyrics = ({
   );
 };
 
-export default Lyrics;
+// Memoized: pitch updates (detectedNote/centsOff) re-render the parent ~60×/s
+// but never touch lyrics. Shallow prop compare skips those frames — segments is
+// a stable ref, so Lyrics only re-renders when playbackTime actually advances.
+export default memo(Lyrics);
