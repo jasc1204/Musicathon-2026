@@ -26,7 +26,10 @@ export default function useSpotifyCover(
     let cancelled = false;
     getSpotifyCover(track, artist ?? "")
       .then((r) => {
-        coverCache.set(key, r.cover);
+        // Cache definitive answers (found, or genuinely no art). Don't cache a
+        // transient failure (e.g. Spotify 429) so it retries on the next mount /
+        // reload instead of pinning a permanent blank for the whole session.
+        if (r.status !== "error") coverCache.set(key, r.cover);
         if (!cancelled) setCover(r.cover || undefined);
       })
       .catch(() => {});
