@@ -9,6 +9,8 @@ import { analyzeVocals } from "../utils/analyzeVocals";
 import { scoreTake } from "../utils/scoreTake";
 import { getSavedMicId, applySpeaker } from "../utils/audioDevices";
 import useAudioDevices from "../hooks/useAudioDevices";
+import useSpotifyCover from "../hooks/useSpotifyCover";
+import Vinyl from "../components/Vinyl";
 import DevicePickers from "../components/DevicePickers";
 import type { SavedSong } from "../services/api";
 
@@ -93,6 +95,9 @@ const SongPlaying = (): React.ReactElement => {
 
   const songTitle = trackState?.trackName || "Unknown Song";
   const artistName = trackState?.artistName || "Unknown Artist";
+  // Covers come from Spotify (Musixmatch usually has none) — resolve once and
+  // reuse for display, the saved library row, and the feedback hand-off.
+  const albumCover = useSpotifyCover(trackState?.albumCover, songTitle, artistName);
 
   const [lyricSegments, setLyricSegments] = useState<LyricSegment[]>([]);
   const [targetNotes, setTargetNotes] = useState<NoteEvent[]>([]);
@@ -120,6 +125,7 @@ const SongPlaying = (): React.ReactElement => {
   const [revealing, setRevealing] = useState(false);
   const [micError, setMicError] = useState(false);
   const [takeStarted, setTakeStarted] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
   const revealTimerRef = useRef<number | null>(null);
 
   // Device pickers load only while the pre-song "get ready" gate is showing.
@@ -246,7 +252,7 @@ const SongPlaying = (): React.ReactElement => {
         track_name: songTitle,
         artist_name: artistName,
         album_name: trackState?.albumName || "",
-        album_cover: trackState?.albumCover || "",
+        album_cover: albumCover || "",
         audio_url: audioUrl,
         lead_vocals_url: leadVocalsUrl,
         no_vocals_url: noVocalsUrlArg,
@@ -273,51 +279,61 @@ const SongPlaying = (): React.ReactElement => {
       setPipelineProgress("Uploading to LALAL.AI...");
       setPipelinePercent(10);
 
-      const lalalUploadResult = await lalalUpload(file);
-      const sourceId = lalalUploadResult.id;
-
-      setPipelineProgress("Extracting lead vocals + backing...");
-      setPipelinePercent(15);
-      const sepResult = await lalalSeparate(sourceId, "vocals", "lead_back");
-      const taskId = sepResult.task_id;
-
       let leadVocalsUrl = "";
       let noVocalsUrl = "";
-      for (let i = 0; i < 60; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        let checkResult: Record<string, { status: string; progress?: number; result?: { tracks: Array<{ label: string; local_url?: string }> } }>;
-        try {
-          checkResult = await lalalCheck([taskId]);
-        } catch (e) {
-          setPipelineProgress(`Separating vocals... check failed, retrying (${i * 3}s)`);
-          continue;
-        }
-        const taskData = checkResult[taskId];
+      try {
+        const lalalUploadResult = await lalalUpload(file);
+        const sourceId = lalalUploadResult.id;
 
-        if (!taskData) {
-          setPipelineProgress(`Separating vocals... waiting (${i * 3}s)`);
-          continue;
-        }
+        setPipelineProgress("Extracting lead vocals + backing...");
+        setPipelinePercent(15);
+        const sepResult = await lalalSeparate(sourceId, "vocals", "lead_back");
+        const taskId = sepResult.task_id;
 
-        if (taskData.status === "success" && taskData.result?.tracks) {
-          for (const track of taskData.result.tracks) {
-            if (track.label === "vocals@0" && track.local_url) {
-              leadVocalsUrl = track.local_url;
-            }
-            if ((track.label === "no_vocals" || track.label === "mix_no_lead") && track.local_url) {
-              noVocalsUrl = track.local_url;
-            }
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          let checkResult: Record<string, { status: string; progress?: number; result?: { tracks: Array<{ label: string; local_url?: string }> } }>;
+          try {
+            checkResult = await lalalCheck([taskId]);
+          } catch (e) {
+            setPipelineProgress(`Separating vocals... check failed, retrying (${i * 3}s)`);
+            continue;
           }
-          console.log("[LALAL] Separation complete. leadVocalsUrl:", leadVocalsUrl, "noVocalsUrl:", noVocalsUrl);
-          break;
+          const taskData = checkResult[taskId];
+
+          if (!taskData) {
+            setPipelineProgress(`Separating vocals... waiting (${i * 3}s)`);
+            continue;
+          }
+
+          if (taskData.status === "success" && taskData.result?.tracks) {
+            for (const track of taskData.result.tracks) {
+              if (track.label === "vocals@0" && track.local_url) {
+                leadVocalsUrl = track.local_url;
+              }
+              if ((track.label === "no_vocals" || track.label === "mix_no_lead") && track.local_url) {
+                noVocalsUrl = track.local_url;
+              }
+            }
+            console.log("[LALAL] Separation complete. leadVocalsUrl:", leadVocalsUrl, "noVocalsUrl:", noVocalsUrl);
+            break;
+          }
+          if (taskData.status === "error" || taskData.status === "cancelled") {
+            throw new Error("LALAL.AI separation failed");
+          }
+          const pct = taskData.progress ?? 0;
+          const displayPct = 15 + Math.round(pct * 0.65);
+          setPipelinePercent(displayPct);
+          setPipelineProgress(`Separating vocals... ${pct}%`);
         }
-        if (taskData.status === "error" || taskData.status === "cancelled") {
-          throw new Error("LALAL.AI separation failed");
-        }
-        const pct = taskData.progress ?? 0;
-        const displayPct = 15 + Math.round(pct * 0.65);
-        setPipelinePercent(displayPct);
-        setPipelineProgress(`Separating vocals... ${pct}%`);
+      } catch (sepErr) {
+        // Vocal separation is a nice-to-have — if LALAL.AI is unavailable (no key,
+        // rate-limited, network, or a failed job) fall back to the original mix so
+        // the singer can still do a full take and get scored.
+        console.warn("Separation unavailable, using original audio:", sepErr);
+        leadVocalsUrl = "";
+        noVocalsUrl = "";
+        setPipelineProgress("Vocal separation unavailable — using the original track…");
       }
 
       if (noVocalsUrl) setNoVocalsUrl(noVocalsUrl);
@@ -353,11 +369,10 @@ const SongPlaying = (): React.ReactElement => {
     applySpeaker(audioElementRef.current);
   };
 
-  const handleTimeUpdate = () => {
-    if (!audioElementRef.current) return;
-    setPlaybackTime(audioElementRef.current.currentTime);
-  };
-
+  // playbackTime is driven entirely by the rAF loop below while the song plays.
+  // The audio element's onTimeUpdate fires at an irregular, browser-throttled
+  // rate from the same source (currentTime), so wiring it up only adds a second
+  // redundant stream of full-page re-renders during a take.
   useEffect(() => {
     const tick = () => {
       if (audioElementRef.current && !audioElementRef.current.paused) {
@@ -534,7 +549,7 @@ const SongPlaying = (): React.ReactElement => {
       }
 
       stopDetection();
-      const takeScore = scoreTake(records, targetNotes, lyricSegments, duration);
+      const takeScore = scoreTake(records, centsHistory, targetNotes, lyricSegments, duration);
       const trackIdNum = parseInt(trackId || "0", 10);
 
       let micRecordingUrl = "";
@@ -576,7 +591,7 @@ const SongPlaying = (): React.ReactElement => {
           songTitle,
           artistName,
           albumName: trackState?.albumName,
-          albumCover: trackState?.albumCover,
+          albumCover,
           hasSubtitles: trackState?.hasSubtitles,
           hasRichsync: trackState?.hasRichsync,
           savedSong: trackState?.savedSong,
@@ -615,9 +630,15 @@ const SongPlaying = (): React.ReactElement => {
 
   // Started from the "get ready" gate (after the user confirms mic/speaker),
   // rather than auto-playing — so device selection is a required first step.
+  // A 3-2-1 countdown runs first so the track doesn't start the instant the
+  // button is pressed.
   const handleStart = () => {
     if (!audioSource) return;
     setTakeStarted(true);
+    setCountdown(3);
+  };
+
+  const beginPlayback = () => {
     const audio = audioElementRef.current;
     applySpeaker(audio);
     if (audio) {
@@ -632,6 +653,19 @@ const SongPlaying = (): React.ReactElement => {
       startDetection();
     }
   };
+
+  // Tick the countdown down once per second; when it hits zero, start the take.
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown <= 0) {
+      beginPlayback();
+      setCountdown(null);
+      return;
+    }
+    const t = window.setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdown]);
 
   useEffect(() => {
     if (pipelineStage !== "ready") return;
@@ -653,8 +687,8 @@ return (
       {isPipelineWorking && (
         <div className={`fixed inset-0 z-40 bg-[#04060a] flex flex-col items-center justify-center ${revealing ? "overlay-fade-out" : ""}`}>
           <button
-            onClick={() => { if (listening) endTake(); navigate("/menu"); }}
-            className="absolute top-4 left-4 flex items-center gap-2 text-white/30 hover:text-white/60 text-xs font-semibold transition-colors"
+            onClick={() => { if (listening) endTake(); navigate(-1); }}
+            className="absolute top-4 left-4 flex items-center gap-2 px-3 py-1.5 rounded-lg text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] hover:border-white/15 text-xs font-semibold transition-colors"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M19 12H5m7-7l-7 7 7 7" />
@@ -686,6 +720,11 @@ return (
               />
             </div>
           </div>
+
+          {/* Vocal separation is LALAL.AI's engine — credit it, brand color on the name */}
+          <p className="absolute bottom-6 left-1/2 -translate-x-1/2 text-[10px] tracking-wide text-white/25">
+            Powered by <span className="font-semibold" style={{ color: "#f5ce2e" }}>LALAL.AI</span>
+          </p>
         </div>
       )}
 
@@ -707,10 +746,10 @@ return (
 
           <div className="w-full max-w-sm">
             <div className="flex flex-col items-center text-center mb-7">
-              {trackState?.albumCover ? (
-                <img src={trackState.albumCover} alt="" className="w-20 h-20 rounded-2xl object-cover border border-white/10 shadow-xl shadow-black/50 mb-4" />
+              {albumCover ? (
+                <img src={albumCover} alt="" className="w-20 h-20 rounded-2xl object-cover border border-white/10 shadow-xl shadow-black/50 mb-4" />
               ) : (
-                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-sky-500/15 to-blue-500/10 border border-white/10 flex items-center justify-center text-2xl text-white/20 mb-4">&#9835;</div>
+                <Vinyl className="w-20 h-20 rounded-2xl border border-white/10 shadow-xl shadow-black/50 mb-4" />
               )}
               <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-sky-400/60 mb-2">Get ready</p>
               <h2 className="text-xl font-extrabold tracking-tight text-white">{songTitle}</h2>
@@ -734,6 +773,19 @@ return (
         </div>
       )}
 
+      {/* Countdown — 3-2-1 before the track starts */}
+      {countdown !== null && countdown > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/70 backdrop-blur-sm pointer-events-none">
+          <span
+            key={countdown}
+            className="countdown-pop font-black text-sky-200 tabular-nums leading-none"
+            style={{ fontSize: "9rem", textShadow: "0 0 50px rgba(56,189,248,0.55)" }}
+          >
+            {countdown}
+          </span>
+        </div>
+      )}
+
       {/* Header */}
       <div
         className="relative shrink-0 px-6 py-3"
@@ -752,9 +804,9 @@ return (
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
-          {trackState?.albumCover && (
+          {albumCover && (
             <img
-              src={trackState.albumCover}
+              src={albumCover}
               alt=""
               className="w-11 h-11 rounded-lg object-cover ring-1 ring-white/15 shadow-lg shadow-black/40 flex-shrink-0"
             />
@@ -822,9 +874,13 @@ return (
                 {songPlaying && !listening && (
                   <span className="text-xs text-white/30 animate-pulse">Starting mic...</span>
                 )}
-                <span className="text-[10px] text-white/25 uppercase tracking-wider">
-                  {audioMode === "instrumental" && noVocalsUrl ? "Instrumental" : "Full Mix"}
-                </span>
+                {/* Only flag instrumental mode — "Full Mix" is the default and
+                    just added clutter next to the Finish Take button. */}
+                {audioMode === "instrumental" && noVocalsUrl && (
+                  <span className="text-[10px] text-sky-300/40 uppercase tracking-wider">
+                    Instrumental
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -885,7 +941,6 @@ return (
           ref={audioElementRef}
           src={audioMode === "instrumental" && noVocalsUrl ? noVocalsUrl : audioSource}
           onLoadedMetadata={handleLoadedMetadata}
-          onTimeUpdate={handleTimeUpdate}
           onEnded={handleSongEnded}
           className="hidden"
         />
