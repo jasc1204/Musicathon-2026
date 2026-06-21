@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.DS_Store
+
+# Runtime data — regenerated on the fly; never commit the DB, user uploads, or generated audio
+backend/songs.db
+backend/uploads/
+backend/static/
+
+# Stray download at repo root (not part of the app)
+/*.webm
