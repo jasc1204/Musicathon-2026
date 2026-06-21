@@ -7,7 +7,7 @@ const Navbar = () => {
 
   const links = [
     { path: "/search", label: "Search" },
-    { path: "/my-songs", label: "My Songs" },
+    { path: "/my-songs", label: "My Library" },
   ];
 
   return (
