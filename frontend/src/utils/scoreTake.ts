@@ -36,6 +36,20 @@ interface PitchRecord {
   vibrato: boolean;
 }
 
+// Dense per-frame pitch samples — the same data the replay lane draws. Pitch and
+// stability are scored from these (not from the collapsed note records) so the
+// number matches what the singer sees, and so every voiced moment is weighted by
+// the time it actually lasted rather than counting each held note once.
+interface CentsSample {
+  time: number;
+  centsOff: number;
+  note: string;
+  targetNote: string;
+}
+
+// Largest gap between consecutive samples still treated as one continuous phrase.
+const SAMPLE_GAP = 0.4;
+
 function getActiveSegments(segments: LyricSegment[], pitchRecords: PitchRecord[]): LyricSegment[] {
   if (segments.length === 0) return [];
   if (pitchRecords.length === 0) return [];
@@ -44,48 +58,62 @@ function getActiveSegments(segments: LyricSegment[], pitchRecords: PitchRecord[]
   return segments.filter(s => s.end > firstTime && s.start < lastTime);
 }
 
+// Records that OVERLAP the line, not just those that start inside it — a note
+// sustained across the line boundary still belongs to both lines it touches.
 function getSegmentRecords(seg: LyricSegment, pitchRecords: PitchRecord[]): PitchRecord[] {
-  return pitchRecords.filter(r => r.start >= seg.start - 0.1 && r.start <= seg.end + 0.1);
+  return pitchRecords.filter(r => r.end > seg.start - 0.1 && r.start < seg.end + 0.1);
+}
+
+function getSegmentSamples(seg: LyricSegment, samples: CentsSample[]): CentsSample[] {
+  return samples.filter(p => p.time >= seg.start - 0.1 && p.time <= seg.end + 0.1);
 }
 
 function getSegmentTargetNotes(seg: LyricSegment, targetNotes: NoteEvent[]): NoteEvent[] {
   return targetNotes.filter(n => n.end > seg.start - 0.1 && n.start < seg.end + 0.1);
 }
 
-function calcPitchScore(records: PitchRecord[]): number {
-  if (records.length === 0) return 0;
-  const cents = records.filter(r => r.note && Number.isFinite(r.cents_off)).map(r => Math.abs(r.cents_off));
+function calcPitchScore(samples: CentsSample[]): number {
+  const cents = samples.filter(p => p.note && Number.isFinite(p.centsOff)).map(p => Math.abs(p.centsOff));
   if (cents.length === 0) return 0;
   const avg = cents.reduce((a, b) => a + b, 0) / cents.length;
   return Math.max(0, Math.min(100, Math.round(100 - avg * 1.2)));
 }
 
-function calcStabilityScore(records: PitchRecord[]): number {
-  if (records.length < 2) return 0;
-  const segments: PitchRecord[][] = [];
-  let current: PitchRecord[] = [records[0]];
-  for (let i = 1; i < records.length; i++) {
-    if (records[i].note === current[current.length - 1].note) {
-      current.push(records[i]);
-    } else {
-      segments.push(current);
-      current = [records[i]];
-    }
-  }
-  segments.push(current);
-
+// Steadiness = how little the pitch wobbles WITHIN each sustained note. Measured
+// over runs of consecutive same-note samples (broken across silence), weighted by
+// run length so a long held note counts more than a passing one.
+function calcStabilityScore(samples: CentsSample[]): number {
+  if (samples.length < 2) return 0;
   let totalVar = 0;
-  let varCount = 0;
-  for (const seg of segments) {
-    if (seg.length < 2) continue;
-    const cents = seg.map(r => r.cents_off);
-    const mean = cents.reduce((a, b) => a + b, 0) / cents.length;
-    const variance = cents.reduce((sum, c) => sum + (c - mean) ** 2, 0) / cents.length;
-    totalVar += variance;
-    varCount++;
+  let totalWeight = 0;
+  let groupNote = samples[0].note;
+  let groupVals: number[] = [samples[0].centsOff];
+  let prevTime = samples[0].time;
+
+  const flush = () => {
+    if (groupVals.length >= 2) {
+      const mean = groupVals.reduce((a, b) => a + b, 0) / groupVals.length;
+      const variance = groupVals.reduce((s, c) => s + (c - mean) ** 2, 0) / groupVals.length;
+      totalVar += variance * groupVals.length;
+      totalWeight += groupVals.length;
+    }
+  };
+
+  for (let i = 1; i < samples.length; i++) {
+    const p = samples[i];
+    if (p.note === groupNote && p.time - prevTime <= SAMPLE_GAP) {
+      groupVals.push(p.centsOff);
+    } else {
+      flush();
+      groupNote = p.note;
+      groupVals = [p.centsOff];
+    }
+    prevTime = p.time;
   }
-  if (varCount === 0) return 50;
-  const avgVar = totalVar / varCount;
+  flush();
+
+  if (totalWeight === 0) return 50;
+  const avgVar = totalVar / totalWeight;
   return Math.max(0, Math.min(100, Math.round(100 - Math.sqrt(avgVar) * 2)));
 }
 
@@ -176,7 +204,7 @@ function findProblemSpots(
       currentDriftEnd = pr.start;
     } else {
       if (currentDriftStart >= 0 && currentDriftEnd - currentDriftStart > 1.5) {
-        const seg = segments.find(s => currentDriftStart >= s.start - 0.5);
+        const seg = segments.find(s => currentDriftStart >= s.start - 0.5 && currentDriftStart <= s.end + 0.5);
         spots.push({
           time: currentDriftStart,
           type: "stability",
@@ -190,7 +218,7 @@ function findProblemSpots(
     }
   }
   if (currentDriftStart >= 0 && currentDriftEnd - currentDriftStart > 1.5) {
-    const seg = segments.find(s => currentDriftStart >= s.start - 0.5);
+    const seg = segments.find(s => currentDriftStart >= s.start - 0.5 && currentDriftStart <= s.end + 0.5);
     spots.push({
       time: currentDriftStart,
       type: "stability",
@@ -221,6 +249,7 @@ function findProblemSpots(
 
 export function scoreTake(
   pitchRecords: PitchRecord[],
+  centsHistory: CentsSample[],
   targetNotes: NoteEvent[],
   lyricSegments: LyricSegment[],
   _duration: number,
@@ -238,8 +267,8 @@ export function scoreTake(
     };
   }
 
-  const pitch_score = calcPitchScore(pitchRecords);
-  const stability_score = calcStabilityScore(pitchRecords);
+  const pitch_score = calcPitchScore(centsHistory);
+  const stability_score = calcStabilityScore(centsHistory);
   const timing_score = calcTimingScore(pitchRecords, targetNotes);
   const totalDur = pitchRecords.reduce((sum, r) => sum + Math.max(0, r.end - r.start), 0);
   const vibratoDur = pitchRecords.filter(r => r.vibrato).reduce((sum, r) => sum + Math.max(0, r.end - r.start), 0);
@@ -256,9 +285,34 @@ export function scoreTake(
   const activeSegments = getActiveSegments(lyricSegments, pitchRecords);
   const segment_scores: SegmentScore[] = activeSegments.map(seg => {
     const segRecords = getSegmentRecords(seg, pitchRecords);
+    const segSamples = getSegmentSamples(seg, centsHistory);
     const segTargets = getSegmentTargetNotes(seg, targetNotes);
-    const segPitch = calcPitchScore(segRecords);
-    const segStability = calcStabilityScore(segRecords);
+
+    // A line with effectively no detected audio — the singer skipped it or ran
+    // out of breath. Flag it plainly instead of reporting 0% pitch / "unsteady",
+    // which reads as if they sang it badly rather than not at all. Judge this on
+    // the dense voiced samples (overlapping the line in time), so a note held
+    // across the line boundary still counts as having sung it.
+    const sungDuration = segRecords.reduce((sum, r) => sum + Math.max(0, r.end - r.start), 0);
+    if (segSamples.length === 0 || sungDuration < 0.25) {
+      return {
+        text: seg.text,
+        start: seg.start,
+        end: seg.end,
+        pitch_score: 0,
+        stability_score: 0,
+        timing_score: 0,
+        problem_spots: [{
+          time: (seg.start + seg.end) / 2,
+          type: "breath",
+          segment_text: seg.text,
+          detail: "No audio detected — possibly out of breath",
+        }],
+      };
+    }
+
+    const segPitch = calcPitchScore(segSamples);
+    const segStability = calcStabilityScore(segSamples);
     const segTiming = calcTimingScore(segRecords, segTargets);
     const segSpots: ProblemSpot[] = [];
 
@@ -298,7 +352,17 @@ export function scoreTake(
     };
   });
 
-  const problem_spots = findProblemSpots(pitchRecords, targetNotes, activeSegments);
+  // The line breakdown + timeline render the GLOBAL problem_spots list (mapped
+  // to lines by time), so the per-line "no audio" flag above won't show on its
+  // own — surface those lines in the global list too.
+  const silentSpots: ProblemSpot[] = segment_scores
+    .filter(s => s.problem_spots.length === 1 && s.problem_spots[0].detail.startsWith("No audio detected"))
+    .map(s => s.problem_spots[0]);
+
+  const problem_spots = [
+    ...findProblemSpots(pitchRecords, targetNotes, activeSegments),
+    ...silentSpots,
+  ].sort((a, b) => a.time - b.time);
 
   return {
     pitch_score,
