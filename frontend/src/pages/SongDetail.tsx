@@ -3,6 +3,7 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { listTakes, getSong, type SavedSong } from "../services/api";
 import useSpotifyCover from "../hooks/useSpotifyCover";
+import Vinyl from "../components/Vinyl";
 
 interface LocationState {
   trackName?: string;
@@ -56,9 +57,10 @@ const SongDetail = () => {
   const albumCover = useSpotifyCover(savedSong?.album_cover || state.albumCover, trackName, artistName);
 
   useEffect(() => {
-    if (!trackId) return;
+    const id = Number(trackId);
+    if (!Number.isFinite(id) || id <= 0) { setTakesLoading(false); return; }
     let cancelled = false;
-    listTakes(parseInt(trackId, 10))
+    listTakes(id)
       .then((data) => { if (!cancelled) setTakes(data as TakeData[]); })
       .catch(() => {})
       .finally(() => { if (!cancelled) setTakesLoading(false); });
@@ -68,15 +70,17 @@ const SongDetail = () => {
   // Make sure we have the full saved song (with audio) so "Sing Again" works
   // even when we arrived here without complete navigation state.
   useEffect(() => {
-    if (!trackId || savedSong?.audio_url) return;
+    const id = Number(trackId);
+    if (!Number.isFinite(id) || id <= 0 || savedSong?.audio_url) return;
     let cancelled = false;
-    getSong(parseInt(trackId, 10))
+    getSong(id)
       .then((s) => { if (!cancelled && s) setSavedSong(s); })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [trackId, savedSong?.audio_url]);
 
-  const bestScore = takes.length > 0 ? Math.max(...takes.map((t) => t.overall_score)) : null;
+  const finiteScores = takes.map((t) => t.overall_score).filter((s) => Number.isFinite(s));
+  const bestScore = finiteScores.length > 0 ? Math.max(...finiteScores) : null;
   const takeCount = takes.length;
 
   // Lyric sync quality — the one piece of metadata that actually changes the
@@ -104,7 +108,7 @@ const SongDetail = () => {
           {albumCover ? (
             <img src={albumCover} alt="" className="w-28 h-28 rounded-2xl object-cover border border-white/10 shadow-2xl shadow-black/50" />
           ) : (
-            <div className="w-28 h-28 rounded-2xl bg-gradient-to-br from-sky-500/15 to-blue-500/10 border border-white/10 flex items-center justify-center text-4xl text-white/20">&#9835;</div>
+            <Vinyl className="w-28 h-28 rounded-2xl border border-white/10 shadow-2xl shadow-black/50" />
           )}
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-sky-400/60 mb-2">In your library</p>
