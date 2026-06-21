@@ -12,45 +12,44 @@
   animation: vibrato-shake 0.15s ease-in-out infinite;
 }
 
-/* ---- Menu bar: side panels jump up + grow on hover. Uses the individual
-   `translate`/`scale` properties (not `transform`) so they compose with the
-   panels' skewX. Overshoot easing gives it a springy "jump". ---- */
+/* ---- Menu bar: side panels grow + brighten on hover (no jump). The `scale`
+   property (not `transform`) composes with the panels' skewX. Origin is the
+   inner-bottom corner (set per-panel), so the grow is anchored at the badge. ---- */
 .menu-lift {
-  transition: translate 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+  scale: 0.93;
+  transition: scale 0.32s cubic-bezier(0.22, 1, 0.36, 1),
               filter 0.3s ease,
               box-shadow 0.3s ease, border-color 0.3s ease, background 0.3s ease;
 }
-/* Lift + brighten on hover — intentionally NO scale. Scaling a skewed text
-   layer makes the browser GPU-upscale a rasterised texture mid-tween, which
-   is what made the panels go blurry for a moment. translate/filter never
-   touch the raster, so the text stays razor-sharp the whole way. */
+/* Rest a touch under 1 and grow UP TO 1.0 on hover — never past it. The text
+   is therefore only ever downscaled or at native resolution, so it stays sharp.
+   Scaling a skewed text layer ABOVE 1.0 is what made it blur before, and the
+   ease-out (no overshoot) guarantees we never cross 1.0 mid-tween. */
 .menu-lift:hover {
-  translate: 0 -18px;
+  scale: 1;
   filter: brightness(1.07);
 }
 
-/* ---- Click the logo → a charge races outward from the circle and fills each
-   side panel's border like current through a cable, then dissipates. The
-   clip-path reveal grows from the inner edge (nearest the circle) to the outer
-   end, so it works at any panel width and rides the panels' skew/rounding. The
-   bright border line isn't clipped by the panels' overflow-hidden; the inset
-   glow rides along the inner side as it fills. ---- */
-@keyframes energy-fill-left {
-  0%   { clip-path: inset(0 0 0 100%); opacity: 0.9; }
-  65%  { clip-path: inset(0 0 0 0);    opacity: 1; }
-  100% { clip-path: inset(0 0 0 0);    opacity: 0; }
+/* ---- Logo click pops both side panels: the `menu-grown` class (toggled for
+   ~420ms) grows them to full size — the same sharp ≤1.0 grow as hover, so the
+   text never blurs — then they settle back via the .menu-lift transition. ---- */
+.menu-lift.menu-grown {
+  scale: 1;
 }
-@keyframes energy-fill-right {
-  0%   { clip-path: inset(0 100% 0 0); opacity: 0.9; }
-  65%  { clip-path: inset(0 0 0 0);    opacity: 1; }
-  100% { clip-path: inset(0 0 0 0);    opacity: 0; }
+
+/* ---- Twinkling "motes" inside the side panels — the floating sparkles from
+   the glowing-capsule reference. Each panel passes its own colour (white /
+   blue). Transform/opacity only, so it runs on the compositor. ---- */
+@keyframes mote-twinkle {
+  0%, 100% { opacity: 0.12; transform: translateY(0) scale(0.7); }
+  50%      { opacity: 0.85; transform: translateY(-4px) scale(1); }
 }
-.energy-trace {
-  box-shadow: 0 0 16px rgba(125, 211, 252, 0.8), inset 0 0 14px rgba(125, 211, 252, 0.45);
-  will-change: clip-path, opacity;
+.mote {
+  position: absolute;
+  border-radius: 999px;
+  animation: mote-twinkle 3s ease-in-out infinite;
+  will-change: transform, opacity;
 }
-.energy-trace-left  { animation: energy-fill-left  2.0s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
-.energy-trace-right { animation: energy-fill-right 2.0s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
 
 /* ---- Menu logo badge: springs up on hover and overshoots back when the
    pointer leaves; a quick press-dip makes every click bounce too. The
@@ -73,8 +72,7 @@
    fixed wave silhouette around the badge; the whole ring rotates so that wave
    pattern ORBITS the circle (instead of bars pulsing in their own place). The
    outer .menu-ring owns the hover swell, the inner .menu-ring-spin owns the
-   rotation — separate elements so the two transforms never collide. Replaces
-   the old osu! light-spikes. ---- */
+   rotation — separate elements so the two transforms never collide. ---- */
 @keyframes ring-spin {
   to { transform: rotate(360deg); }
 }
@@ -116,26 +114,6 @@
   background: linear-gradient(to top, #38bdf8, #bae6fd);
   box-shadow: 0 0 7px rgba(125, 211, 252, 0.6);
   animation: ring-bar-pulse 1.8s ease-in-out infinite;
-}
-
-/* ---- Menu logo waveform: a flowing audio visualizer under the wordmark.
-   Each bar keeps a fixed height (the bars together form a centered bell
-   silhouette) and ripples its scaleY. Staggered negative delays send one
-   smooth wave travelling across; because every bar loops the same period
-   independently, it repeats forever with no seam. Transform/opacity only,
-   so it runs on the compositor — no layout or paint cost. ---- */
-@keyframes menu-wave {
-  0%, 100% { transform: scaleY(0.38); opacity: 0.72; }
-  50%      { transform: scaleY(1);    opacity: 1; }
-}
-.menu-wave-bar {
-  width: 4px;
-  border-radius: 999px;
-  transform-origin: center;
-  background: linear-gradient(to top, #bae6fd, #ffffff);
-  box-shadow: 0 0 5px rgba(255, 255, 255, 0.5), 0 0 11px rgba(186, 230, 253, 0.6);
-  animation: menu-wave 1.4s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes pitch-pulse {
@@ -330,19 +308,7 @@ input[type="range"].seek-bar:disabled::-webkit-slider-thumb {
   cursor: not-allowed;
 }
 
-/* ---- Library page: slow-drifting ambient orbs so the backdrop breathes
-   instead of sitting as flat black, + a staggered card entrance reveal. ---- */
-@keyframes orb-drift-a {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50%      { transform: translate(36px, 28px) scale(1.08); }
-}
-@keyframes orb-drift-b {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50%      { transform: translate(-28px, -22px) scale(1.1); }
-}
-.orb-drift-a { animation: orb-drift-a 15s ease-in-out infinite; will-change: transform; }
-.orb-drift-b { animation: orb-drift-b 19s ease-in-out infinite; will-change: transform; }
-
+/* ---- Library page: staggered card entrance reveal. ---- */
 @keyframes lib-card-in {
   0%   { opacity: 0; transform: translateY(14px); }
   100% { opacity: 1; transform: translateY(0); }
@@ -359,4 +325,16 @@ input[type="range"].seek-bar:disabled::-webkit-slider-thumb {
 /* Hairline edge for headers */
 .edge-b {
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* 3-2-1 countdown before a take — each number pops in and fades as it's
+   remounted (keyed on the value) once per second. */
+@keyframes countdown-pop {
+  0%   { opacity: 0; transform: scale(0.4); }
+  35%  { opacity: 1; transform: scale(1.12); }
+  70%  { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.85); }
+}
+.countdown-pop {
+  animation: countdown-pop 1s ease-out forwards;
 }
