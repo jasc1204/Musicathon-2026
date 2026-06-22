@@ -41,20 +41,6 @@ const TREND_OPTIONS: { key: TrendFilter; label: string }[] = [
   { key: "mxmweekly_new", label: "New" },
 ];
 
-const LANGUAGES: { code: string; label: string }[] = [
-  { code: "", label: "Any" },
-  { code: "en", label: "English" },
-  { code: "es", label: "Spanish" },
-  { code: "ja", label: "Japanese" },
-  { code: "ko", label: "Korean" },
-  { code: "fr", label: "French" },
-  { code: "de", label: "German" },
-  { code: "it", label: "Italian" },
-  { code: "pt", label: "Portuguese" },
-  { code: "zh", label: "Chinese" },
-  { code: "ru", label: "Russian" },
-];
-
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "relevance", label: "Relevance" },
   { key: "rating", label: "Rating" },
@@ -97,7 +83,6 @@ const SongSearch = () => {
 
   const [syncFilter, setSyncFilter] = useState<SyncFilter>("all");
   const [genre, setGenre] = useState<{ id: number; name: string } | null>(null);
-  const [language, setLanguage] = useState("");
   const [trendFilter, setTrendFilter] = useState<TrendFilter>("top");
   const [explicitHide, setExplicitHide] = useState(true);
   const [sortBy, setSortBy] = useState<SortKey>("relevance");
@@ -128,7 +113,11 @@ const SongSearch = () => {
     return () => clearTimeout(t);
   }, [query]);
 
-  const browsing = !debounced.trim() && !genre && !language;
+  // Browse the charts whenever there's no keyword. Genre is fine here — it's
+  // applied as a client-side filter on the chart below — but a genre-only
+  // track.search with an empty query returns nothing, so genre browsing never
+  // routes through search.
+  const browsing = !debounced.trim();
 
   // Single source of truth: chart when idle-browsing, track.search otherwise.
   useEffect(() => {
@@ -141,11 +130,19 @@ const SongSearch = () => {
         if (browsing) {
           const data = await getChartTracks({ chart_name: trendFilter, page_size: 48 });
           tracks = (data.track_list || []).map((t) => t.track);
+          // Genre has no chart endpoint, so refine the chart client-side by the
+          // genre tag each track already carries (same tag shown on the card).
+          if (genre) {
+            tracks = tracks.filter((t) =>
+              t.primary_genres?.music_genre_list?.some(
+                (g) => g.music_genre?.music_genre_id === genre.id
+              )
+            );
+          }
         } else {
           const params: SearchSongsParams = { q: debounced.trim(), page_size: 48 };
           if (syncFilter === "line") params.f_has_subtitle = "1";
           if (genre) params.f_music_genre_id = String(genre.id);
-          if (language) params.f_lyrics_language = language;
           if (sortBy === "rating") params.s_track_rating = "desc";
           const data = await searchSongs(params);
           tracks = (data.track_list || []).map((t) => t.track);
@@ -165,7 +162,7 @@ const SongSearch = () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debounced, genre, language, syncFilter, trendFilter, sortBy]);
+  }, [debounced, genre, syncFilter, trendFilter, sortBy]);
 
   // Client-side refinement + sorting on top of whatever the API returned.
   const displayed = useMemo(() => {
@@ -198,13 +195,20 @@ const SongSearch = () => {
 
   const colorForTrack = (id: number) => ALBUM_COLORS[id % ALBUM_COLORS.length];
 
+  const WORD_BADGE = { label: "WORD SYNC", cls: "bg-emerald-500/20 border-emerald-400/30 text-emerald-200" };
+  const LINE_BADGE = { label: "LINE SYNC", cls: "bg-sky-500/20 border-sky-400/30 text-sky-200" };
+  const LYRICS_BADGE = { label: "LYRICS", cls: "bg-white/10 border-white/15 text-white/60" };
+
   const syncBadge = (track: MxmTrack) => {
-    if (track.has_richsync === 1)
-      return { label: "WORD SYNC", cls: "bg-emerald-500/20 border-emerald-400/30 text-emerald-200" };
-    if (track.has_subtitles === 1)
-      return { label: "LINE SYNC", cls: "bg-sky-500/20 border-sky-400/30 text-sky-200" };
-    if (track.has_lyrics === 1)
-      return { label: "LYRICS", cls: "bg-white/10 border-white/15 text-white/60" };
+    // When a specific sync filter is active, the badge reflects what was filtered
+    // (a word-synced track also has line sync, so it'd otherwise show WORD SYNC
+    // under a LINE SYNC filter and contradict the user's selection).
+    if (syncFilter === "word" && track.has_richsync === 1) return WORD_BADGE;
+    if (syncFilter === "line" && track.has_subtitles === 1) return LINE_BADGE;
+    // "Any": advertise the highest sync tier the track supports.
+    if (track.has_richsync === 1) return WORD_BADGE;
+    if (track.has_subtitles === 1) return LINE_BADGE;
+    if (track.has_lyrics === 1) return LYRICS_BADGE;
     return null;
   };
 
@@ -379,6 +383,26 @@ const SongSearch = () => {
     </button>
   );
 
+  // Everything currently narrowing the results — so the user can always see (and
+  // clear) what's applied, including filters that live in collapsed rows.
+  const activeChips: { key: string; label: string; clear: () => void }[] = [];
+  if (syncFilter !== "all")
+    activeChips.push({
+      key: "sync",
+      label: SYNC_OPTIONS.find((s) => s.key === syncFilter)!.label,
+      clear: () => setSyncFilter("all"),
+    });
+  if (genre)
+    activeChips.push({ key: "genre", label: genre.name, clear: () => setGenre(null) });
+  if (!explicitHide)
+    activeChips.push({ key: "explicit", label: "Explicit shown", clear: () => setExplicitHide(true) });
+
+  const clearAll = () => {
+    setSyncFilter("all");
+    setGenre(null);
+    setExplicitHide(true);
+  };
+
   return (
     <div className="relative bg-[#06080e] w-full min-h-screen text-white overflow-hidden">
       {/* Calm, elegant dark-blue wash — a quiet gradient instead of drifting glow
@@ -442,14 +466,6 @@ const SongSearch = () => {
               ))}
             </FilterRow>
 
-            <FilterRow label="Language">
-              {LANGUAGES.map((l) => (
-                <Opt key={l.code} active={language === l.code} onClick={() => setLanguage(l.code)}>
-                  {l.label}
-                </Opt>
-              ))}
-            </FilterRow>
-
             <FilterRow label="Trending">
               {TREND_OPTIONS.map((t) => (
                 <Opt
@@ -461,7 +477,7 @@ const SongSearch = () => {
                 </Opt>
               ))}
               {!browsing && (
-                <span className="text-[10px] text-white/20">(browse charts — clear keyword & filters)</span>
+                <span className="text-[10px] text-white/20">(charts pause while searching — clear the keyword)</span>
               )}
             </FilterRow>
 
@@ -537,6 +553,30 @@ const SongSearch = () => {
 
       {/* ---- Results ---- */}
       <div className="max-w-6xl mx-auto px-8 pt-4 pb-24">
+        {/* Active filters — always-visible summary of what's narrowing the list */}
+        {activeChips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 mb-5">
+            <span className="text-[11px] uppercase tracking-wider text-white/30 mr-1">Filters</span>
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                onClick={chip.clear}
+                className="group flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-sky-500/15 pl-2.5 pr-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 transition-colors"
+              >
+                {chip.label}
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-sky-300/70 group-hover:text-sky-100">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            ))}
+            {activeChips.length > 1 && (
+              <button onClick={clearAll} className="text-[11px] font-medium text-white/40 hover:text-white/80 transition-colors ml-1">
+                Clear all
+              </button>
+            )}
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-200 mb-6">
             {error}
@@ -571,7 +611,7 @@ const SongSearch = () => {
             </div>
             <p className="text-lg font-bold text-white/50 mb-1">No songs found</p>
             <p className="text-sm text-white/25 max-w-xs">
-              Try a different keyword, or loosen the genre, language, and sync filters.
+              Try a different keyword, or loosen the genre and sync filters.
             </p>
           </div>
         )}
