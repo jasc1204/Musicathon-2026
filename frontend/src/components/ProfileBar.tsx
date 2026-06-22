@@ -19,7 +19,9 @@ const ProfileBar = () => {
   const handleLogout = () => {
     setOpen(false);
     localStorage.removeItem("user");
-    navigate("/login");
+    // Login isn't the entry anymore — return to the menu (it shows "User" with no
+    // name set) rather than dumping the user on a login wall they can't skip.
+    navigate("/menu");
   };
 
   const userName = (() => {
@@ -30,16 +32,16 @@ const ProfileBar = () => {
     return "User";
   })();
 
-  const initials = userName.slice(0, 2).toUpperCase();
-
   return (
     <div ref={menuRef} className="relative flex items-center">
       <button
         onClick={() => setOpen((prev) => !prev)}
         className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-white/5 transition-colors"
       >
-        <div className="w-8 h-8 rounded-lg bg-sky-900 flex items-center justify-center text-xs font-bold text-sky-300 ring-1 ring-white/10">
-          {initials}
+        <div className="w-8 h-8 rounded-lg bg-sky-900 flex items-center justify-center text-sky-300 ring-1 ring-white/10">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.42 0-8 2.69-8 6 0 1.1.9 2 2 2h12a2 2 0 0 0 2-2c0-3.31-3.58-6-8-6Z" />
+          </svg>
         </div>
         <span className="text-sm font-semibold text-white/80">{userName}</span>
         <svg
