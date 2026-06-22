@@ -245,6 +245,7 @@ const Feedback = () => {
   const startReplay = useCallback((key: string, start: number, end: number, sourcePref?: "mic" | "original") => {
     const a = replayAudioRef.current;
     if (!a) return;
+    coachVoiceRef.current?.pause(); // don't overlap the song replay with the coach voice
     if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
 
     let source = sourcePref ?? replaySource;
@@ -287,7 +288,13 @@ const Feedback = () => {
     else { a.onloadedmetadata = run; }
   }, [replaySource, micRecordingUrl, audioSource, stopReplay]);
 
-  useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
+  useEffect(() => () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    // Stop any audio still playing when leaving the page — a detached <audio>
+    // keeps playing in browsers otherwise.
+    coachVoiceRef.current?.pause();
+    replayAudioRef.current?.pause();
+  }, []);
 
   // Fetch all takes for progress comparison
   useEffect(() => {
