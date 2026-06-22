@@ -205,7 +205,7 @@ const Menu = () => {
               {/* glossy highlight + inner ring */}
               <div className="absolute inset-0 rounded-full" style={{ background: "radial-gradient(circle at 32% 22%, rgba(255,255,255,0.45), transparent 48%)" }} />
               <div className="absolute inset-4 rounded-full border border-white/20" />
-              <span className="relative z-10 text-[36px] font-black tracking-tight text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">Encore </span>
+              <span className="relative z-10 text-[36px] font-black tracking-tight text-white leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">Encore</span>
             </button>
 
             {/* right segment — Search (primary); skew mirrored so it tucks under the logo */}
