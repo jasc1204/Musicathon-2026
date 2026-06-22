@@ -579,50 +579,85 @@ async def coach_feedback(request: Request):
     }
 
 
-@app.post("/api/coach/voice")
-async def coach_voice(request: Request):
-    body = await request.json()
-    text = body.get("text", "")
-    voice_id = body.get("voice_id") or ELEVENLABS_VOICE_ID
+# Per-key locks so concurrent requests for the same (voice, text) or take only do
+# the expensive work once — the loser waits, then finds the cached result.
+_inflight_locks: dict[str, asyncio.Lock] = {}
 
-    # Missing key or empty text → no voice. The client treats "" as "voice not
-    # available" and just shows the written notes, so a disabled/failing key
-    # degrades silently instead of erroring out.
+
+def _lock_for(key: str) -> asyncio.Lock:
+    lock = _inflight_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _inflight_locks[key] = lock
+    return lock
+
+
+async def _synthesize_tts(text: str, voice_id: str) -> str:
+    """Return a /static URL for `text` spoken by ElevenLabs, cached by (voice, text)
+    so identical notes never re-spend credits. Returns "" on any failure so callers
+    degrade silently to the written notes."""
     if not ELEVENLABS_KEY or not text.strip():
-        return {"audio_url": ""}
+        return ""
 
-    # Cache by (voice, text): identical notes are only synthesized once, so
-    # re-clicking Play or revisiting a take never re-spends ElevenLabs credits.
     cache_key = hashlib.sha256(f"{voice_id}|{text}".encode("utf-8")).hexdigest()[:24]
     cache_name = f"tts_{cache_key}.mp3"
     cache_path = os.path.join(STATIC_DIR, cache_name)
     if os.path.exists(cache_path):
-        return {"audio_url": f"/static/{cache_name}"}
+        return f"/static/{cache_name}"
 
-    url = f"{ELEVENLABS_BASE}/text-to-speech/{voice_id}"
-    headers = {
-        "xi-api-key": ELEVENLABS_KEY,
-        "Content-Type": "application/json",
-        "Accept": "audio/mpeg",
-    }
-    payload = {
-        "text": text,
-        "model_id": "eleven_multilingual_v2",
-        "voice_settings": {"stability": 0.5, "similarity_boost": 0.5},
-    }
+    async with _lock_for(f"tts:{cache_key}"):
+        # Re-check inside the lock: a concurrent request may have just cached it.
+        if os.path.exists(cache_path):
+            return f"/static/{cache_name}"
 
-    try:
-        resp = await client.post(url, headers=headers, json=payload)
-    except Exception as e:
-        print(f"[ElevenLabs] coach voice request failed: {e}")
-        return {"audio_url": ""}
-    if resp.status_code != 200:
-        print(f"[ElevenLabs] coach voice failed ({resp.status_code}): {resp.text[:300]}")
-        return {"audio_url": ""}
+        url = f"{ELEVENLABS_BASE}/text-to-speech/{voice_id}"
+        headers = {
+            "xi-api-key": ELEVENLABS_KEY,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        }
+        payload = {
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {"stability": 0.5, "similarity_boost": 0.5},
+        }
 
-    with open(cache_path, "wb") as f:
-        f.write(resp.content)
-    return {"audio_url": f"/static/{cache_name}"}
+        try:
+            resp = await client.post(url, headers=headers, json=payload)
+        except Exception as e:
+            print(f"[ElevenLabs] TTS request failed: {e}")
+            return ""
+        if resp.status_code != 200:
+            print(f"[ElevenLabs] TTS failed ({resp.status_code}): {resp.text[:300]}")
+            return ""
+        # A 200 with an empty/truncated body (seen on quota edges) must NOT be
+        # cached, or we'd serve a broken clip forever.
+        if not resp.content or len(resp.content) < 256:
+            print(f"[ElevenLabs] TTS returned {len(resp.content or b'')} bytes; not caching")
+            return ""
+
+        # Atomic write: a reader never sees a half-written file.
+        tmp_path = f"{cache_path}.{os.urandom(4).hex()}.tmp"
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(resp.content)
+            os.replace(tmp_path, cache_path)
+        except Exception as e:
+            print(f"[ElevenLabs] TTS cache write failed: {e}")
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            return ""
+        return f"/static/{cache_name}"
+
+
+@app.post("/api/coach/voice")
+async def coach_voice(request: Request):
+    body = await request.json()
+    voice_id = body.get("voice_id") or ELEVENLABS_VOICE_ID
+    return {"audio_url": await _synthesize_tts(body.get("text", ""), voice_id)}
 
 
 # ---- AI vocal coach summary (Claude writes the words) --------------------
@@ -635,7 +670,9 @@ def _get_anthropic():
     global _anthropic_client
     if _anthropic_client is None:
         from anthropic import AsyncAnthropic
-        _anthropic_client = AsyncAnthropic(api_key=ANTHROPIC_KEY)
+        # Explicit timeout so a hung request can't tie up the connection for the
+        # SDK's 10-minute default; the coach call is short, so 60s is plenty.
+        _anthropic_client = AsyncAnthropic(api_key=ANTHROPIC_KEY, timeout=60.0)
     return _anthropic_client
 
 
@@ -683,46 +720,65 @@ async def coach_summary(request: Request):
         except Exception:
             pass  # corrupt cache -> regenerate
 
+    # Never hard-error: an empty result tells the frontend to use its own templated
+    # coach, so a toggled-off/failing key or SDK degrades silently.
     if not ANTHROPIC_KEY:
-        raise HTTPException(503, "Coach AI not configured")
+        return {"headline": "", "summary": "", "drill": ""}
     try:
         client_ai = _get_anthropic()
     except ImportError:
-        raise HTTPException(503, "anthropic SDK not installed")
+        print("[Coach] anthropic SDK not installed; frontend will use templated coach")
+        return {"headline": "", "summary": "", "drill": ""}
 
     user_content = (
         "Measurements for this take (JSON). Write the coach's notes:\n\n"
         + json.dumps(body, ensure_ascii=False)
     )
-    try:
-        resp = await client_ai.messages.create(
-            model="claude-opus-4-8",
-            max_tokens=1024,
-            system=COACH_SYSTEM,
-            messages=[{"role": "user", "content": user_content}],
-            output_config={"format": {"type": "json_schema", "schema": COACH_SUMMARY_SCHEMA}},
-        )
-    except Exception as e:
-        raise HTTPException(502, f"Coach AI failed: {e}")
-
-    text = next((b.text for b in resp.content if b.type == "text"), "")
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise HTTPException(502, "Coach AI returned malformed output")
-    result = {
-        "headline": data.get("headline", ""),
-        "summary": data.get("summary", ""),
-        "drill": data.get("drill", ""),
-    }
-    # Only cache solid output (mirrors the frontend's degenerate-field guard).
-    if all(len((result.get(k) or "").strip()) >= 10 for k in ("headline", "summary", "drill")):
+    # One Claude call per identical take, even under concurrent requests.
+    async with _lock_for(f"coach:{cache_key}"):
+        if os.path.exists(cache_path):
+            try:
+                with open(cache_path, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
         try:
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False)
-        except Exception:
-            pass
-    return result
+            resp = await client_ai.messages.create(
+                model="claude-opus-4-8",
+                max_tokens=1024,
+                system=COACH_SYSTEM,
+                messages=[{"role": "user", "content": user_content}],
+                output_config={"format": {"type": "json_schema", "schema": COACH_SUMMARY_SCHEMA}},
+            )
+        except Exception as e:
+            print(f"[Coach] Claude request failed: {e}")
+            return {"headline": "", "summary": "", "drill": ""}
+
+        text = next((b.text for b in resp.content if b.type == "text"), "")
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            print("[Coach] Claude returned malformed output")
+            return {"headline": "", "summary": "", "drill": ""}
+        result = {
+            "headline": data.get("headline", ""),
+            "summary": data.get("summary", ""),
+            "drill": data.get("drill", ""),
+        }
+        # Only cache solid output (mirrors the frontend's degenerate-field guard).
+        if all(len((result.get(k) or "").strip()) >= 10 for k in ("headline", "summary", "drill")):
+            tmp_path = f"{cache_path}.{os.urandom(4).hex()}.tmp"
+            try:
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(result, f, ensure_ascii=False)
+                os.replace(tmp_path, cache_path)
+            except Exception:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except Exception:
+                    pass
+        return result
 
 
 @app.get("/api/elevenlabs/voices")
@@ -738,50 +794,14 @@ async def list_voices():
     except Exception as e:
         print(f"[ElevenLabs] voices request failed: {e}")
         return []
-    return [{"voice_id": v["voice_id"], "name": v["name"], "labels": v.get("labels", {})} for v in data.get("voices", [])]
+    return [{"voice_id": v.get("voice_id"), "name": v.get("name"), "labels": v.get("labels", {})} for v in data.get("voices", [])]
 
 
 @app.post("/api/elevenlabs/speak")
 async def generate_speech(request: Request):
     body = await request.json()
-    text = body.get("text", "")
     voice_id = body.get("voice_id") or ELEVENLABS_VOICE_ID
-
-    if not ELEVENLABS_KEY or not text.strip():
-        return {"audio_url": ""}
-
-    # Same content-hash cache as /api/coach/voice — never re-synthesize (or leak a
-    # fresh temp file) for identical text, and degrade silently if the key fails.
-    cache_key = hashlib.sha256(f"{voice_id}|{text}".encode("utf-8")).hexdigest()[:24]
-    cache_name = f"tts_{cache_key}.mp3"
-    cache_path = os.path.join(STATIC_DIR, cache_name)
-    if os.path.exists(cache_path):
-        return {"audio_url": f"/static/{cache_name}"}
-
-    url = f"{ELEVENLABS_BASE}/text-to-speech/{voice_id}"
-    headers = {
-        "xi-api-key": ELEVENLABS_KEY,
-        "Content-Type": "application/json",
-        "Accept": "audio/mpeg",
-    }
-    payload = {
-        "text": text,
-        "model_id": "eleven_multilingual_v2",
-        "voice_settings": {"stability": 0.5, "similarity_boost": 0.5},
-    }
-
-    try:
-        resp = await client.post(url, headers=headers, json=payload)
-    except Exception as e:
-        print(f"[ElevenLabs] speak request failed: {e}")
-        return {"audio_url": ""}
-    if resp.status_code != 200:
-        print(f"[ElevenLabs] speak failed ({resp.status_code}): {resp.text[:300]}")
-        return {"audio_url": ""}
-
-    with open(cache_path, "wb") as f:
-        f.write(resp.content)
-    return {"audio_url": f"/static/{cache_name}"}
+    return {"audio_url": await _synthesize_tts(body.get("text", ""), voice_id)}
 
 
 @app.get("/api/songs")
@@ -957,6 +977,22 @@ async def delete_song(track_id: int):
                 keys_to_remove = [k for k, v in LALAL_DOWNLOAD_CACHE.items() if v == local_url]
                 for k in keys_to_remove:
                     del LALAL_DOWNLOAD_CACHE[k]
+        # Deleting a song must also delete its takes (shared library) and clean up
+        # their mic recordings — otherwise the takes are orphaned and the audio
+        # files leak on disk.
+        for take in conn.execute(
+            "SELECT mic_recording_url FROM takes WHERE musixmatch_track_id = ?", (track_id,)
+        ).fetchall():
+            mic_url = take["mic_recording_url"] or ""
+            if mic_url.startswith("/uploads/"):
+                mic_name = os.path.basename(mic_url)
+                mic_path = os.path.join(UPLOAD_DIR, mic_name)
+                try:
+                    if mic_name and os.path.exists(mic_path):
+                        os.remove(mic_path)
+                except OSError:
+                    pass  # a locked/missing file shouldn't block the DB cleanup
+        conn.execute("DELETE FROM takes WHERE musixmatch_track_id = ?", (track_id,))
         conn.execute("DELETE FROM songs WHERE musixmatch_track_id = ?", (track_id,))
         conn.commit()
     conn.close()
