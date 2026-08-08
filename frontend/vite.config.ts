@@ -10,6 +10,9 @@ export default defineConfig({
       '/api': 'http://localhost:8000',
       '/uploads': 'http://localhost:8000',
       '/static': 'http://localhost:8000',
+      // Song media (audio, stems, artwork) is served by the backend out of the
+      // catalog folder, so dev needs it proxied like the rest.
+      '/catalog': 'http://localhost:8000',
     },
   },
 });

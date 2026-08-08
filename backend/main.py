@@ -1,40 +1,47 @@
 import os
 import json
-import time
-import base64
-import hashlib
-import asyncio
 import sqlite3
-import httpx
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request
+from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from pathlib import Path
 
+import catalog as catalog_mod
+
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
-MUSIXMATCH_KEY = os.getenv("MUSIXMATCH_API_KEY", "")
-LALAL_KEY = os.getenv("LALAL_API_KEY", "")
-ELEVENLABS_KEY = os.getenv("ELEVENLABS_API_KEY", "")
-ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "9BWtsMINqrJLrRacOk9x")  # default: Aria
-ANTHROPIC_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "")
-SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET", "")
-
-MUSIXMATCH_BASE = "https://api.musixmatch.com/ws/1.1"
-LALAL_BASE = "https://www.lalal.ai/api/v1"
-ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
+# ---------------------------------------------------------------------------
+# Encore runs with NO third-party credentials.
+#
+# The song catalog, lyrics, timing, cover art and stem separation are all served
+# from this app's own files (see catalog.py + SEEDING.md) or computed in the
+# player's browser. Musixmatch / Spotify / LALAL.AI / ElevenLabs / Anthropic are
+# all gone: no keys are read, no outbound calls are made, and nothing here ever
+# reports that an external service ran.
+#
+# The two optional coach niceties that used to be paid are now local: the coach's
+# words come from the frontend's built-in rule-based coach, and it is read aloud
+# by the browser's own speechSynthesis. Both are free and always available.
+# ---------------------------------------------------------------------------
 
 # Persistent data lives under DATA_DIR. Locally that's the backend folder; in
-# production point it at a mounted disk (e.g. DATA_DIR=/var/data on Render) so the
-# DB, uploads, and generated voice clips survive restarts and redeploys.
+# production point it at a mounted disk so the DB, uploads and the song catalog
+# survive restarts and redeploys.
 DATA_DIR = os.getenv("DATA_DIR", os.path.dirname(__file__))
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 STATIC_DIR = os.path.join(DATA_DIR, "static")
+# Songs come from two folders (see catalog.py): the seed catalog that ships with
+# the code, plus a runtime folder under DATA_DIR for songs added on this machine.
+# Keeping them separate is what lets a private, non-publishable song live outside
+# the repo while the shipped demo song travels with a deploy.
+BUNDLED_CATALOG_DIR = os.path.join(os.path.dirname(__file__), "catalog_data")
+RUNTIME_CATALOG_DIR = os.getenv("CATALOG_DIR") or os.path.join(DATA_DIR, "catalog")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(STATIC_DIR, exist_ok=True)
+
+CATALOG = catalog_mod.Catalog(BUNDLED_CATALOG_DIR, RUNTIME_CATALOG_DIR)
 
 DB_PATH = os.path.join(DATA_DIR, "songs.db")
 
@@ -101,22 +108,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-client = httpx.AsyncClient(timeout=60.0)
-
-
 @app.get("/api/health")
 async def health():
-    """Readiness probe + which upstream integrations are configured. Lets the
-    deploy platform health-check the app and lets us confirm env vars are wired
-    up in production — without ever exposing the key values themselves."""
+    """Readiness probe. Reports what the app is actually serving from, which is
+    now entirely local — there are no upstream integrations left to report."""
+    entries = CATALOG.visible()
     return {
         "status": "ok",
-        "integrations": {
-            "musixmatch": bool(MUSIXMATCH_KEY),
-            "lalal": bool(LALAL_KEY),
-            "elevenlabs": bool(ELEVENLABS_KEY),
-            "anthropic": bool(ANTHROPIC_KEY),
-            "spotify": bool(SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET),
+        "mode": "self-hosted",
+        "external_apis": [],
+        "catalog": {
+            "songs": len(entries),
+            "with_studio_stems": sum(1 for e in entries if e["stem_source"] == "studio"),
+            "with_word_timing": sum(1 for e in entries if e["has_richsync"]),
+            "public_mode": catalog_mod.PUBLIC_MODE,
+            "dirs": [str(r) for r in CATALOG.roots],
         },
     }
 
@@ -149,39 +155,24 @@ async def serve_upload(filename: str):
     return FileResponse(filepath, media_type=media_type)
 
 
-# ---- Musixmatch helpers ---------------------------------------------------
-# Every Musixmatch call funnels through here, so a missing / disabled / rate-
-# limited key (or a network blip) degrades to a clean, friendly error instead
-# of a 500 + traceback. The owner keeps the key live during the event but may
-# toggle it; the rest of the app (saved songs, scoring, replay) must keep working.
-MXM_UNAVAILABLE = "The song catalog is temporarily unavailable. Please try again in a moment."
+# ---- The song catalog (local files, no external API) -----------------------
+# These routes keep the response SHAPES the frontend already parses, so swapping
+# the data source needed no rewrite of the search / lobby / singing pages. The
+# `/api/musixmatch/*` paths are retained as aliases purely for compatibility with
+# already-deployed frontends; `/api/catalog/*` is the honest name and what the
+# current frontend calls. Nothing here contacts Musixmatch.
+
+CATALOG_EMPTY = "No songs are available yet. Add one to the catalog to get started."
 
 
-async def mxm_fetch(path: str, params: dict) -> dict:
-    if not MUSIXMATCH_KEY:
-        raise HTTPException(503, MXM_UNAVAILABLE)
-    try:
-        resp = await client.get(f"{MUSIXMATCH_BASE}/{path}", params={"apikey": MUSIXMATCH_KEY, **params})
-        return resp.json()
-    except Exception as e:
-        print(f"[MXM] {path} request failed: {e}")
-        raise HTTPException(503, MXM_UNAVAILABLE)
+def _paginate(items: list, page: int, page_size: int) -> list:
+    page = max(1, page)
+    size = max(1, min(page_size, 200))
+    start = (page - 1) * size
+    return items[start:start + size]
 
 
-async def mxm_body(path: str, params: dict, *, allow_missing: bool = False) -> dict:
-    """Return Musixmatch's message.body, or a friendly error. allow_missing turns
-    a 404 ('no data for this track') into {} so callers can fall back cleanly."""
-    data = await mxm_fetch(path, params)
-    status = data.get("message", {}).get("header", {}).get("status_code")
-    if status != 200:
-        if allow_missing and status == 404:
-            return {}
-        print(f"[MXM] {path} returned status {status}")
-        raise HTTPException(502, MXM_UNAVAILABLE)
-    return data.get("message", {}).get("body", {}) or {}
-
-
-@app.get("/api/musixmatch/search")
+@app.get("/api/catalog/search")
 async def search_songs(
     q: str = Query(""),
     page: int = Query(1),
@@ -193,317 +184,166 @@ async def search_songs(
     f_lyrics_language: str | None = Query(None),
     s_track_rating: str | None = Query(None),
 ):
-    params: dict = {
-        "page": page,
-        "page_size": page_size,
-        "f_has_lyrics": 1,
-    }
-    if q.strip():
-        params["q_track_artist"] = q.strip()
-    if q_artist:
-        params["q_artist"] = q_artist
-    if q_lyrics:
-        params["q_lyrics"] = q_lyrics
-    if f_has_subtitle is not None:
-        params["f_has_subtitle"] = f_has_subtitle
-    if f_music_genre_id is not None:
-        params["f_music_genre_id"] = f_music_genre_id
-    if f_lyrics_language:
-        params["f_lyrics_language"] = f_lyrics_language
-    # Default to rating-sorted browsing when no keyword is supplied.
-    params["s_track_rating"] = s_track_rating or "desc"
-
-    return await mxm_body("track.search", params)
+    """Local stand-in for track.search — same `{track_list:[{track}]}` envelope."""
+    found = catalog_mod.search(
+        CATALOG.visible(),
+        q=q,
+        q_artist=q_artist or "",
+        q_lyrics=q_lyrics or "",
+        genre_id=f_music_genre_id,
+        has_subtitle=f_has_subtitle,
+        language=f_lyrics_language or "",
+    )
+    return catalog_mod.as_track_list(_paginate(found, page, page_size))
 
 
-@app.get("/api/musixmatch/genres")
-async def get_genres():
-    return await mxm_body("music.genres.get", {})
-
-
-@app.get("/api/musixmatch/lyrics")
-async def get_lyrics(track_id: int = Query(...)):
-    return await mxm_body("track.lyrics.get", {"track_id": track_id})
-
-
-@app.get("/api/musixmatch/subtitles")
-async def get_subtitles(track_id: int = Query(...)):
-    body = await mxm_body("track.richsync.get", {"track_id": track_id}, allow_missing=True)
-    raw = body.get("richsync", {}) if isinstance(body, dict) else {}
-    empty = {"subtitle": {"subtitle_id": 0, "subtitle_body": "", "language": ""}}
-    if not (raw and raw.get("richsync_body")):
-        return empty
-    try:
-        richsync = json.loads(raw["richsync_body"])
-        lines = []
-        for item in richsync:
-            ts = item["ts"]
-            total_ms = int(ts * 1000)
-            m = total_ms // 60000
-            s = (total_ms % 60000) // 1000
-            cs = (total_ms % 1000) // 10
-            text = " ".join(w.get("x", "") for w in item.get("l", []))
-            lines.append(f"[{m:02d}:{s:02d}.{cs:02d}]{text}")
-        lrc_body = "\n".join(lines)
-    except Exception as e:
-        print(f"[MXM] richsync parse failed for {track_id}: {e}")
-        return empty
-    return {"subtitle": {"subtitle_id": raw.get("richsync_id", 0), "subtitle_body": lrc_body, "language": raw.get("language", "en")}}
-
-
-@app.get("/api/musixmatch/track")
-async def get_track(track_id: int = Query(...)):
-    return await mxm_body("track.get", {"track_id": track_id})
-
-
-@app.get("/api/musixmatch/richsync")
-async def get_richsync(track_id: int = Query(...)):
-    body = await mxm_body("track.richsync.get", {"track_id": track_id}, allow_missing=True)
-    if isinstance(body, dict) and body:
-        return body
-    return {"richsync": None}
-
-
-# ---- Spotify album covers (Musixmatch often has none) --------------------
-# Client-credentials flow: no user login, read-only public catalog. Free.
-_spotify_token = {"value": "", "exp": 0.0}
-
-
-async def get_spotify_token() -> str:
-    if _spotify_token["value"] and _spotify_token["exp"] > time.time() + 30:
-        return _spotify_token["value"]
-    if not SPOTIFY_CLIENT_ID or not SPOTIFY_CLIENT_SECRET:
-        return ""
-    auth = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
-    try:
-        resp = await client.post(
-            "https://accounts.spotify.com/api/token",
-            headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded"},
-            data={"grant_type": "client_credentials"},
-        )
-        if resp.status_code != 200:
-            return ""
-        d = resp.json()
-    except Exception:
-        return ""
-    _spotify_token["value"] = d.get("access_token", "")
-    _spotify_token["exp"] = time.time() + d.get("expires_in", 3600)
-    return _spotify_token["value"]
-
-
-# Resolved covers, keyed by track|artist, so each song hits Spotify at most
-# once for the whole backend lifetime (shared across users + reloads).
-_cover_cache: dict[str, str | None] = {}
-
-
-async def resolve_cover(track: str, artist: str = "") -> dict:
-    """Returns {"cover": url|None, "status": "ok"|"not_found"|"error"}.
-    'error' (no token / network / rate-limit) is deliberately NOT cached, so the
-    client can keep retrying a transient 429 instead of pinning a permanent blank
-    for the whole session. 'not_found' (clean search, no art) IS cached."""
-    key = f"{track.strip().lower()}|{artist.strip().lower()}"
-    if key in _cover_cache:
-        c = _cover_cache[key]
-        return {"cover": c, "status": "ok" if c else "not_found"}
-
-    token = await get_spotify_token()
-    if not token:
-        return {"cover": None, "status": "error"}  # retryable once creds/limit ok
-
-    t, a = track.strip(), artist.strip()
-    # Strict field-filtered search first (accurate); then a lenient free-text
-    # query (Spotify fuzzy-matches naming differences like "feat."/remaster).
-    queries = [f"track:{t} artist:{a}" if a else f"track:{t}", f"{t} {a}".strip()]
-
-    cover = None
-    errored = False
-    for q in queries:
-        try:
-            resp = await client.get(
-                "https://api.spotify.com/v1/search",
-                headers={"Authorization": f"Bearer {token}"},
-                params={"q": q, "type": "track", "limit": 1},
-            )
-        except Exception:
-            errored = True
-            continue
-        if resp.status_code != 200:  # transient (e.g. 429)
-            errored = True
-            continue
-        items = resp.json().get("tracks", {}).get("items", [])
-        if items:
-            images = items[0].get("album", {}).get("images", [])
-            cover = images[0]["url"] if images else None
-            break
-
-    # Cache a definitive answer (found, or searched cleanly with no match).
-    # If every attempt errored, don't cache so it retries later.
-    if cover is not None or not errored:
-        _cover_cache[key] = cover
-        return {"cover": cover, "status": "ok" if cover else "not_found"}
-    return {"cover": None, "status": "error"}
-
-
-def _persist_cover(track: str, artist: str, cover: str) -> None:
-    """Write a freshly-resolved cover back to any library row still missing one,
-    so the library serves it from the DB next time instead of re-hitting Spotify
-    (the repeated lookups on normal browsing are what trip the rate limit)."""
-    conn = get_db()
-    try:
-        conn.execute(
-            "UPDATE songs SET album_cover = ? "
-            "WHERE (album_cover IS NULL OR album_cover = '') "
-            "AND lower(track_name) = lower(?) AND lower(artist_name) = lower(?)",
-            (cover, track.strip(), artist.strip()),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-@app.get("/api/spotify/cover")
-async def spotify_cover(track: str = Query(...), artist: str = Query("")):
-    res = await resolve_cover(track, artist)
-    if res["cover"]:
-        _persist_cover(track, artist, res["cover"])
-    return res
-
-
-@app.get("/api/musixmatch/chart")
+@app.get("/api/catalog/chart")
 async def chart_tracks(
     country: str = Query("us"),
     chart_name: str = Query("top"),
     page: int = Query(1),
     page_size: int = Query(20),
 ):
-    return await mxm_body("chart.tracks.get", {
-        "country": country,
-        "chart_name": chart_name,
-        "page": page,
-        "page_size": page_size,
-        "f_has_lyrics": 1,
-    })
+    """The browse list (what the charts endpoint used to fill). There is no real
+    popularity data behind a local catalog, so this is simply the catalog in a
+    stable A-Z order — no invented chart positions or play counts."""
+    entries = sorted(CATALOG.visible(), key=lambda e: (e["artist"].lower(), e["title"].lower()))
+    return catalog_mod.as_track_list(_paginate(entries, page, page_size))
 
 
-# ---- LALAL.AI helpers -----------------------------------------------------
-# Same idea as the Musixmatch helpers: a missing/disabled key or a network blip
-# returns a clean, friendly error. The frontend pipeline turns that into a
-# graceful fallback (sing against the original mix instead of isolated vocals).
-LALAL_UNAVAILABLE = "Vocal separation is temporarily unavailable. Please try again."
+@app.get("/api/catalog/genres")
+async def get_genres():
+    return catalog_mod.genre_list(CATALOG.visible())
 
 
-def require_lalal():
-    if not LALAL_KEY:
-        raise HTTPException(503, "Vocal separation is unavailable right now.")
-
-
-@app.post("/api/lalal/upload")
-async def lalal_upload(request: Request):
-    require_lalal()
-    content = await request.body()
-    raw_filename = request.headers.get("x-filename", "audio.mp3")
-    try:
-        decoded = base64.b64decode(raw_filename).decode("utf-8")
-        safe_filename = "".join(c if c.isascii() and c.isprintable() and c != '"' else "_" for c in decoded)
-    except Exception:
-        safe_filename = "audio.mp3"
-    if not safe_filename.endswith(".mp3"):
-        safe_filename += ".mp3"
-    headers = {"X-License-Key": LALAL_KEY, "Content-Disposition": f"attachment; filename={safe_filename}"}
-    print(f"[LALAL] Upload: filename={safe_filename}, size={len(content)} bytes")
-    try:
-        resp = await client.post(f"{LALAL_BASE}/upload/", content=content, headers=headers)
-    except Exception as e:
-        print(f"[LALAL] Upload request failed: {e}")
-        raise HTTPException(503, LALAL_UNAVAILABLE)
-    print(f"[LALAL] Upload response: {resp.status_code} {resp.text[:500]}")
-    if resp.status_code != 200:
-        raise HTTPException(502, LALAL_UNAVAILABLE)
-    return resp.json()
-
-
-@app.post("/api/lalal/separate")
-async def lalal_separate(request: Request):
-    require_lalal()
-    body = await request.json()
-    source_id = body.get("source_id")
-    stem = body.get("stem", "vocals")
-    multivocal = body.get("multivocal", "lead_back")
-
-    headers = {"X-License-Key": LALAL_KEY, "Content-Type": "application/json"}
-    presets = {
-        "stem": stem,
-        "splitter": "auto",
-        "dereverb_enabled": True,
+@app.get("/api/catalog/lyrics")
+async def get_lyrics(track_id: int = Query(...)):
+    entry = CATALOG.by_id(track_id)
+    if not entry or not entry["lyrics_text"]:
+        # A song we cannot lawfully ship lyrics for still plays — the singing view
+        # degrades to no-lyrics rather than erroring.
+        return {"lyrics": {"lyrics_id": 0, "lyrics_body": "", "language": "", "explicit": 0}}
+    return {
+        "lyrics": {
+            "lyrics_id": entry["track_id"],
+            "lyrics_body": entry["lyrics_text"],
+            "language": entry["language"],
+            "explicit": entry["explicit"],
+        }
     }
-    if stem == "vocals" and multivocal:
-        presets["multivocal"] = multivocal
-
-    payload = {"source_id": source_id, "presets": presets}
-    print(f"[LALAL] Split request: source_id={source_id}, presets={presets}")
-    try:
-        resp = await client.post(f"{LALAL_BASE}/split/stem_separator/", json=payload, headers=headers)
-    except Exception as e:
-        print(f"[LALAL] Split request failed: {e}")
-        raise HTTPException(503, LALAL_UNAVAILABLE)
-    print(f"[LALAL] Split response: {resp.status_code} {resp.text[:500]}")
-    if resp.status_code != 200:
-        raise HTTPException(502, LALAL_UNAVAILABLE)
-    return resp.json()
 
 
-LALAL_DOWNLOAD_CACHE: dict[str, str] = {}
+@app.get("/api/catalog/subtitles")
+async def get_subtitles(track_id: int = Query(...)):
+    """Line-timed lyrics as an LRC body — the `subtitle` shape, from our .lrc."""
+    entry = CATALOG.by_id(track_id)
+    empty = {"subtitle": {"subtitle_id": 0, "subtitle_body": "", "language": ""}}
+    if not entry or not entry["segments"]:
+        return empty
+    return {
+        "subtitle": {
+            "subtitle_id": entry["track_id"],
+            "subtitle_body": catalog_mod.lrc_from_segments(entry["segments"]),
+            "language": entry["language"],
+        }
+    }
 
 
-@app.post("/api/lalal/check")
-async def lalal_check(request: Request):
-    require_lalal()
-    body = await request.json()
-    task_ids = body.get("task_ids", [])
-    headers = {"X-License-Key": LALAL_KEY, "Content-Type": "application/json"}
-    try:
-        resp = await client.post(f"{LALAL_BASE}/check/", json={"task_ids": task_ids}, headers=headers)
-    except Exception as e:
-        print(f"[LALAL] Check request failed: {e}")
-        raise HTTPException(503, LALAL_UNAVAILABLE)
-    if resp.status_code != 200:
-        raise HTTPException(502, LALAL_UNAVAILABLE)
-    data = resp.json()
+@app.get("/api/catalog/richsync")
+async def get_richsync(track_id: int = Query(...)):
+    """Word-timed lyrics, present only when the .lrc carries word tags."""
+    entry = CATALOG.by_id(track_id)
+    if not entry:
+        return {"richsync": None}
+    body = catalog_mod.richsync_from_segments(entry["segments"])
+    if not body:
+        return {"richsync": None}
+    return {
+        "richsync": {
+            "richsync_id": entry["track_id"],
+            "richsync_body": body,
+            "language": entry["language"],
+        }
+    }
 
-    result_map = data.get("result", {})
-    for task_id, task_data in result_map.items():
-        status = task_data.get("status", "unknown")
-        progress = task_data.get("progress", 0)
-        print(f"[LALAL] Task {task_id[:8]}... status={status} progress={progress}")
-        if status == "success" and task_data.get("result", {}).get("tracks"):
-            for track in task_data["result"]["tracks"]:
-                remote_url = track.get("url")
-                if not remote_url:
-                    continue
-                if remote_url in LALAL_DOWNLOAD_CACHE:
-                    track["local_url"] = LALAL_DOWNLOAD_CACHE[remote_url]
-                    print(f"[LALAL] Cache hit for {track.get('label')}")
-                    continue
-                try:
-                    track_resp = await client.get(remote_url)
-                    if track_resp.status_code == 200:
-                        track_label = track.get("label", "audio")
-                        suffix = ".mp3"
-                        safe_label = track_label.replace("@", "_")
-                        local_name = f"{safe_label}_{os.urandom(4).hex()}{suffix}"
-                        local_path = os.path.join(UPLOAD_DIR, local_name)
-                        with open(local_path, "wb") as f:
-                            f.write(track_resp.content)
-                        local_url = f"/uploads/{local_name}"
-                        track["local_url"] = local_url
-                        LALAL_DOWNLOAD_CACHE[remote_url] = local_url
-                        print(f"[LALAL] Downloaded {track_label} -> {local_url} ({len(track_resp.content)} bytes)")
-                    else:
-                        print(f"[LALAL] Failed to download {track.get('label')}: HTTP {track_resp.status_code}")
-                except Exception as e:
-                    print(f"[LALAL] Error downloading {track.get('label')}: {e}")
 
-    return result_map
+@app.get("/api/catalog/track")
+async def get_track(track_id: int = Query(...)):
+    entry = CATALOG.by_id(track_id)
+    if not entry:
+        raise HTTPException(404, "Track not found in the catalog.")
+    return {"track": catalog_mod.as_track(entry)}
+
+
+# Compatibility aliases — the old paths keep working so a stale cached frontend
+# doesn't break. Same handlers, same shapes; still zero external calls.
+app.add_api_route("/api/musixmatch/search", search_songs, methods=["GET"])
+app.add_api_route("/api/musixmatch/chart", chart_tracks, methods=["GET"])
+app.add_api_route("/api/musixmatch/genres", get_genres, methods=["GET"])
+app.add_api_route("/api/musixmatch/lyrics", get_lyrics, methods=["GET"])
+app.add_api_route("/api/musixmatch/subtitles", get_subtitles, methods=["GET"])
+app.add_api_route("/api/musixmatch/richsync", get_richsync, methods=["GET"])
+app.add_api_route("/api/musixmatch/track", get_track, methods=["GET"])
+
+
+@app.get("/catalog/{slug}/{filename}")
+async def serve_catalog_file(slug: str, filename: str):
+    """Serve a catalog song's own media. Routed (not a StaticFiles mount) so that
+    a `publish: false` song stays invisible on a public server even if its files
+    were copied up by accident."""
+    if slug != os.path.basename(slug) or filename != os.path.basename(filename):
+        raise HTTPException(404, "File not found")
+    # Media only — track.json is the seeder's private note-to-self, not content.
+    if Path(filename).suffix.lower() not in catalog_mod.SERVABLE_SUFFIXES:
+        raise HTTPException(404, "File not found")
+    entry = CATALOG.by_slug(slug)
+    folder = CATALOG.folder_for(slug)
+    if not entry or folder is None:
+        raise HTTPException(404, "File not found")
+    root = os.path.abspath(str(folder))
+    filepath = os.path.abspath(os.path.join(root, filename))
+    if os.path.commonpath([filepath, root]) != root or not os.path.isfile(filepath):
+        raise HTTPException(404, "File not found")
+    ext = Path(filename).suffix.lower()
+    return FileResponse(filepath, media_type=catalog_mod.MEDIA_TYPES.get(ext, "application/octet-stream"))
+
+
+# ---- Album covers (bundled with each song, no image API) ------------------
+# Cover art used to come from Spotify's API. It now comes from the cover file
+# seeded next to the song, which is why the server needs no Spotify credentials.
+# Songs with no cover file simply have none, and the UI draws its vinyl placeholder.
+
+
+async def resolve_cover(track: str, artist: str = "") -> dict:
+    """{"cover": url|None, "status": "ok"|"not_found"} from the local catalog."""
+    entry = CATALOG.by_name(track, artist)
+    cover = entry["cover_url"] if entry and entry["cover_url"] else None
+    return {"cover": cover, "status": "ok" if cover else "not_found"}
+
+
+@app.get("/api/catalog/cover")
+async def catalog_cover(track: str = Query(...), artist: str = Query("")):
+    return await resolve_cover(track, artist)
+
+
+# Old path kept so a cached frontend keeps rendering covers. It no longer talks
+# to Spotify — the name is historical only.
+app.add_api_route("/api/spotify/cover", catalog_cover, methods=["GET"])
+
+
+# ---- Vocal separation -----------------------------------------------------
+# There is no separation endpoint any more, and that is deliberate.
+#
+# Two honest paths replaced the paid API, and the UI names whichever one applies:
+#   1. STUDIO STEMS — a song seeded with real pre-separated vocals/instrumental
+#      files serves those files directly (see catalog.py). They were produced by
+#      a real separation service ahead of time; nothing is separated on demand.
+#   2. CENTRE-CHANNEL REMOVAL — for anything else (e.g. a track the visitor
+#      uploads), the browser subtracts the two stereo channels (L−R) to cancel
+#      centre-panned vocals. Classic mid/side DSP, exact, instant, and it runs in
+#      the player's tab so this 1-vCPU box never touches audio.
+#
+# We never queue a fake job or report progress for work that isn't happening.
 
 
 @app.post("/api/coach/feedback")
@@ -579,229 +419,19 @@ async def coach_feedback(request: Request):
     }
 
 
-# Per-key locks so concurrent requests for the same (voice, text) or take only do
-# the expensive work once — the loser waits, then finds the cached result.
-_inflight_locks: dict[str, asyncio.Lock] = {}
-
-
-def _lock_for(key: str) -> asyncio.Lock:
-    lock = _inflight_locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _inflight_locks[key] = lock
-    return lock
-
-
-async def _synthesize_tts(text: str, voice_id: str) -> str:
-    """Return a /static URL for `text` spoken by ElevenLabs, cached by (voice, text)
-    so identical notes never re-spend credits. Returns "" on any failure so callers
-    degrade silently to the written notes."""
-    if not ELEVENLABS_KEY or not text.strip():
-        return ""
-
-    cache_key = hashlib.sha256(f"{voice_id}|{text}".encode("utf-8")).hexdigest()[:24]
-    cache_name = f"tts_{cache_key}.mp3"
-    cache_path = os.path.join(STATIC_DIR, cache_name)
-    if os.path.exists(cache_path):
-        return f"/static/{cache_name}"
-
-    async with _lock_for(f"tts:{cache_key}"):
-        # Re-check inside the lock: a concurrent request may have just cached it.
-        if os.path.exists(cache_path):
-            return f"/static/{cache_name}"
-
-        url = f"{ELEVENLABS_BASE}/text-to-speech/{voice_id}"
-        headers = {
-            "xi-api-key": ELEVENLABS_KEY,
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg",
-        }
-        payload = {
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"stability": 0.5, "similarity_boost": 0.5},
-        }
-
-        try:
-            resp = await client.post(url, headers=headers, json=payload)
-        except Exception as e:
-            print(f"[ElevenLabs] TTS request failed: {e}")
-            return ""
-        if resp.status_code != 200:
-            print(f"[ElevenLabs] TTS failed ({resp.status_code}): {resp.text[:300]}")
-            return ""
-        # A 200 with an empty/truncated body (seen on quota edges) must NOT be
-        # cached, or we'd serve a broken clip forever.
-        if not resp.content or len(resp.content) < 256:
-            print(f"[ElevenLabs] TTS returned {len(resp.content or b'')} bytes; not caching")
-            return ""
-
-        # Atomic write: a reader never sees a half-written file.
-        tmp_path = f"{cache_path}.{os.urandom(4).hex()}.tmp"
-        try:
-            with open(tmp_path, "wb") as f:
-                f.write(resp.content)
-            os.replace(tmp_path, cache_path)
-        except Exception as e:
-            print(f"[ElevenLabs] TTS cache write failed: {e}")
-            try:
-                if os.path.exists(tmp_path):
-                    os.remove(tmp_path)
-            except Exception:
-                pass
-            return ""
-        return f"/static/{cache_name}"
-
-
-@app.post("/api/coach/voice")
-async def coach_voice(request: Request):
-    body = await request.json()
-    voice_id = body.get("voice_id") or ELEVENLABS_VOICE_ID
-    return {"audio_url": await _synthesize_tts(body.get("text", ""), voice_id)}
-
-
-# ---- AI vocal coach summary (Claude writes the words) --------------------
-_anthropic_client = None
-
-
-def _get_anthropic():
-    """Build the Anthropic client lazily so the server still starts when the
-    package isn't installed or no key is set."""
-    global _anthropic_client
-    if _anthropic_client is None:
-        from anthropic import AsyncAnthropic
-        # Explicit timeout so a hung request can't tie up the connection for the
-        # SDK's 10-minute default; the coach call is short, so 60s is plenty.
-        _anthropic_client = AsyncAnthropic(api_key=ANTHROPIC_KEY, timeout=60.0)
-    return _anthropic_client
-
-
-COACH_SUMMARY_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "headline": {"type": "string"},
-        "summary": {"type": "string"},
-        "drill": {"type": "string"},
-    },
-    "required": ["headline", "summary", "drill"],
-    "additionalProperties": False,
-}
-
-COACH_SYSTEM = (
-    "You are a warm, encouraging vocal coach reacting to a singer's karaoke take. "
-    "You are given objective measurements from their performance. Write feedback in "
-    "exactly three parts:\n"
-    "- headline: one upbeat, specific sentence summing up the take (max ~110 characters).\n"
-    "- summary: 2-3 sentences that reference the actual scores and lines, saying what "
-    "landed and what slipped (max ~400 characters).\n"
-    "- drill: the single most useful thing to practice next, concrete and doable "
-    "(max ~280 characters).\n"
-    "Speak directly to the singer as 'you'. Vary your phrasing so it never sounds "
-    "templated. Plain text only: no markdown, no emoji, no headings, no preamble. "
-    "This will be read aloud, so keep it natural to hear."
-)
+# ---- The vocal coach ------------------------------------------------------
+# The coach's WORDS are written by the rule-based coach in the frontend
+# (src/utils/coachVoice.ts) from the measurements above, and READ ALOUD by the
+# browser's built-in speechSynthesis. Both are free, offline and instant, so the
+# spoken coach survived losing the paid text + voice APIs.
+#
+# /api/coach/summary is kept only so an older cached frontend still gets a valid
+# answer; the empty strings are its documented "use your local coach" signal.
 
 
 @app.post("/api/coach/summary")
 async def coach_summary(request: Request):
-    """Claude writes the coach's notes; ElevenLabs reads them aloud on the client.
-    Any failure here makes the frontend fall back to its built-in templated coach."""
-    body = await request.json()
-    # Cache by take inputs so revisiting a take reuses the SAME notes from disk
-    # (no extra Claude tokens). Identical scores -> identical key -> cache hit.
-    cache_key = hashlib.sha256(
-        json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    ).hexdigest()[:24]
-    cache_path = os.path.join(STATIC_DIR, f"coach_{cache_key}.json")
-    if os.path.exists(cache_path):
-        try:
-            with open(cache_path, encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass  # corrupt cache -> regenerate
-
-    # Never hard-error: an empty result tells the frontend to use its own templated
-    # coach, so a toggled-off/failing key or SDK degrades silently.
-    if not ANTHROPIC_KEY:
-        return {"headline": "", "summary": "", "drill": ""}
-    try:
-        client_ai = _get_anthropic()
-    except ImportError:
-        print("[Coach] anthropic SDK not installed; frontend will use templated coach")
-        return {"headline": "", "summary": "", "drill": ""}
-
-    user_content = (
-        "Measurements for this take (JSON). Write the coach's notes:\n\n"
-        + json.dumps(body, ensure_ascii=False)
-    )
-    # One Claude call per identical take, even under concurrent requests.
-    async with _lock_for(f"coach:{cache_key}"):
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        try:
-            resp = await client_ai.messages.create(
-                model="claude-opus-4-8",
-                max_tokens=1024,
-                system=COACH_SYSTEM,
-                messages=[{"role": "user", "content": user_content}],
-                output_config={"format": {"type": "json_schema", "schema": COACH_SUMMARY_SCHEMA}},
-            )
-        except Exception as e:
-            print(f"[Coach] Claude request failed: {e}")
-            return {"headline": "", "summary": "", "drill": ""}
-
-        text = next((b.text for b in resp.content if b.type == "text"), "")
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            print("[Coach] Claude returned malformed output")
-            return {"headline": "", "summary": "", "drill": ""}
-        result = {
-            "headline": data.get("headline", ""),
-            "summary": data.get("summary", ""),
-            "drill": data.get("drill", ""),
-        }
-        # Only cache solid output (mirrors the frontend's degenerate-field guard).
-        if all(len((result.get(k) or "").strip()) >= 10 for k in ("headline", "summary", "drill")):
-            tmp_path = f"{cache_path}.{os.urandom(4).hex()}.tmp"
-            try:
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(result, f, ensure_ascii=False)
-                os.replace(tmp_path, cache_path)
-            except Exception:
-                try:
-                    if os.path.exists(tmp_path):
-                        os.remove(tmp_path)
-                except Exception:
-                    pass
-        return result
-
-
-@app.get("/api/elevenlabs/voices")
-async def list_voices():
-    if not ELEVENLABS_KEY:
-        return []
-    try:
-        resp = await client.get(f"{ELEVENLABS_BASE}/voices", headers={"xi-api-key": ELEVENLABS_KEY})
-        if resp.status_code != 200:
-            print(f"[ElevenLabs] voices failed ({resp.status_code})")
-            return []
-        data = resp.json()
-    except Exception as e:
-        print(f"[ElevenLabs] voices request failed: {e}")
-        return []
-    return [{"voice_id": v.get("voice_id"), "name": v.get("name"), "labels": v.get("labels", {})} for v in data.get("voices", [])]
-
-
-@app.post("/api/elevenlabs/speak")
-async def generate_speech(request: Request):
-    body = await request.json()
-    voice_id = body.get("voice_id") or ELEVENLABS_VOICE_ID
-    return {"audio_url": await _synthesize_tts(body.get("text", ""), voice_id)}
+    return {"headline": "", "summary": "", "drill": ""}
 
 
 @app.get("/api/songs")
@@ -952,12 +582,36 @@ async def save_song(request: Request):
 
 @app.get("/api/songs/{track_id}")
 async def get_song(track_id: int):
+    """A saved library row, or — for a catalog track nobody has sung yet — the
+    catalog entry rendered in the same shape. That fallback is what lets the
+    lobby offer 'Start Singing' on a seeded song with no frontend special-casing."""
     conn = get_db()
     row = conn.execute("SELECT * FROM songs WHERE musixmatch_track_id = ?", (track_id,)).fetchone()
     conn.close()
+    entry = CATALOG.by_id(track_id)
     if not row:
+        if entry:
+            return catalog_mod.as_saved_song(entry)
         raise HTTPException(404, "Song not found")
-    return dict(row)
+
+    song = dict(row)
+    if entry:
+        # A saved row for a catalog song can predate (or lack) the seeded assets —
+        # the catalog is the source of truth for its own media and provenance.
+        song["audio_url"] = entry["audio_url"] or song["audio_url"]
+        song["lead_vocals_url"] = entry["vocals_url"] or song["lead_vocals_url"]
+        song["no_vocals_url"] = entry["instrumental_url"] or song["no_vocals_url"]
+        song["album_cover"] = entry["cover_url"] or song["album_cover"]
+        song["has_richsync"] = entry["has_richsync"]
+        song["has_subtitles"] = entry["has_subtitles"]
+        song["stem_source"] = entry["stem_source"]
+        song["stem_note"] = entry["stem_note"]
+        song["license"] = entry["license"]
+        song["from_catalog"] = True
+    else:
+        song["stem_source"] = "none"
+        song["from_catalog"] = False
+    return song
 
 
 @app.delete("/api/songs/{track_id}")
@@ -969,14 +623,13 @@ async def delete_song(track_id: int):
             local_url = row[url_field] or ""
             # Only touch files we actually serve from UPLOAD_DIR; basename strips
             # any path segments so a stored URL can't delete anything outside it.
+            # Catalog songs live under /catalog/ and are shared seed content —
+            # removing one from the library must never delete the seeded files.
             if local_url.startswith("/uploads/"):
                 fname = os.path.basename(local_url)
                 fpath = os.path.join(UPLOAD_DIR, fname)
                 if fname and os.path.exists(fpath):
                     os.remove(fpath)
-                keys_to_remove = [k for k, v in LALAL_DOWNLOAD_CACHE.items() if v == local_url]
-                for k in keys_to_remove:
-                    del LALAL_DOWNLOAD_CACHE[k]
         # Deleting a song must also delete its takes (shared library) and clean up
         # their mic recordings — otherwise the takes are orphaned and the audio
         # files leak on disk.

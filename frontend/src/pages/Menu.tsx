@@ -95,10 +95,10 @@ const Menu = () => {
   };
 
   const steps: { num: string; label: string; color: string; desc: string; sponsor?: { name: string; color: string } }[] = [
-    { num: "1", label: "Search", color: "#7dd3fc", desc: "Find any song — Musixmatch gives you synced lyrics and track info instantly.", sponsor: { name: "Musixmatch", color: "#ff6050" } },
+    { num: "1", label: "Search", color: "#7dd3fc", desc: "Browse Encore's own library — every song comes with its audio, artwork and timed lyrics." },
     { num: "2", label: "Sing", color: "#38bdf8", desc: "Your mic picks up every note in real time — pitch and timing tracked live as you sing." },
-    { num: "3", label: "Analyze", color: "#0ea5e9", desc: "LALAL.AI splits your uploaded track into lead vocals and instrumental — then your take is analyzed and scored on pitch accuracy, stability, and rhythm.", sponsor: { name: "LALAL.AI", color: "#f8d231" } },
-    { num: "4", label: "Improve", color: "#2563eb", desc: "See your grade, problem spots, and a line-by-line breakdown with your AI coach coming to life through ElevenLabs. Re-sing and improve!", sponsor: { name: "ElevenLabs", color: "#ffffff" } },
+    { num: "3", label: "Analyze", color: "#0ea5e9", desc: "Sing against the full mix, or drop the vocals out: songs with real stems play them, and anything else has its centre channel cancelled right here in your browser." },
+    { num: "4", label: "Improve", color: "#2563eb", desc: "See your grade, problem spots, and a line-by-line breakdown, with coaching notes your browser can read aloud. Re-sing and improve!" },
   ];
 
   return (
@@ -292,11 +292,13 @@ const Menu = () => {
             {/* top sheen */}
             <div className="absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent rounded-full" />
 
-            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#ff6050" }}>Musixmatch</span>
+            {/* What actually powers the app now — no third-party services are
+                involved, so nothing here credits one. */}
+            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#7dd3fc" }}>Own catalog</span>
             <span className="mx-4 h-3.5 w-px bg-white/15" />
-            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#f8d231" }}>LALAL.AI</span>
+            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#38bdf8" }}>In-browser DSP</span>
             <span className="mx-4 h-3.5 w-px bg-white/15" />
-            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#ffffff" }}>ElevenLabs</span>
+            <span className="text-[12px] font-bold tracking-wide cursor-default transition hover:brightness-110" style={{ color: "#ffffff" }}>No API keys</span>
           </div>
         </div>
       </div>

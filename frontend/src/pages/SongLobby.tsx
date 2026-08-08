@@ -78,10 +78,38 @@ const SongLobby = () => {
           ) : savedSong?.has_subtitles ? (
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">Line Synced</span>
           ) : null}
-          {savedSong?.lead_vocals_url && (
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-400/10 text-sky-200 border border-sky-400/20">Vocals Separated</span>
-          )}
+          {savedSong?.stem_source === "studio" ? (
+            <span
+              className="text-[10px] px-2 py-0.5 rounded-full bg-sky-400/10 text-sky-200 border border-sky-400/20"
+              title={savedSong.stem_note || "Real pre-separated stem files ship with this song."}
+            >
+              Studio Stems
+            </span>
+          ) : savedSong ? (
+            <span
+              className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] text-white/45 border border-white/10"
+              title="No stem files for this song — your browser can cancel the centre channel instead."
+            >
+              Centre Removal
+            </span>
+          ) : null}
         </div>
+
+        {/* Licence + credit. CC BY *requires* the attribution to be shown, so
+            this panel is a condition of using the song, not decoration. */}
+        {savedSong?.license?.name && (
+          <div className="mt-5 w-full rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-left">
+            <p className="text-[9px] uppercase tracking-[0.2em] text-white/25 font-bold mb-1">Licence</p>
+            <p className="text-[11px] text-white/50 leading-relaxed">
+              {savedSong.license.attribution || savedSong.license.name}
+            </p>
+            {savedSong.license.changes && (
+              <p className="text-[10px] text-white/30 leading-relaxed mt-1.5">
+                Changes made: {savedSong.license.changes}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Upload / Start — the lobby's one job */}
         <div className="w-full mt-12">

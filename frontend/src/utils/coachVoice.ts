@@ -130,28 +130,11 @@ export function localCoachSummary(i: CoachInput): CoachSummary {
   return { headline: buildHeadline(i), summary: buildSummary(i), drill: buildDrill(i) };
 }
 
-// ─── Coach voice: Claude writes the words, ElevenLabs reads them aloud ──────────
-// Async so the UI never changes. Asks the backend (which holds the Anthropic key —
-// never call Anthropic from the browser) to write the coaching text, and falls back
-// to the free templated coach on ANY error so the page always renders something.
+// ─── The coach's words ──────────────────────────────────────────────────────────
+// These used to be written by a hosted LLM. They now come entirely from the
+// rule-based coach above, built from the same measurements: no key, no network,
+// no cost, and the same take always produces the same notes. Kept async so the
+// components calling it did not have to change.
 export async function getCoachSummary(input: CoachInput): Promise<CoachSummary> {
-  try {
-    const res = await fetch("/api/coach/summary", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      // Guard against degenerate output (e.g. a one-char "x" field): require each
-      // part to be substantial, else fall back to the templated coach below.
-      const ok = (s: unknown) => typeof s === "string" && s.trim().length >= 10;
-      if (ok(data?.headline) && ok(data?.summary) && ok(data?.drill)) {
-        return { headline: data.headline.trim(), summary: data.summary.trim(), drill: data.drill.trim() };
-      }
-    }
-  } catch {
-    /* network/API error — fall back to the built-in coach below */
-  }
   return localCoachSummary(input);
 }

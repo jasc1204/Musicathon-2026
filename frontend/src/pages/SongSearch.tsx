@@ -24,8 +24,7 @@ const ALBUM_COLORS: [string, string][] = [
 ];
 
 type SyncFilter = "all" | "word" | "line";
-type TrendFilter = "top" | "hot" | "mxmweekly" | "mxmweekly_new";
-type SortKey = "relevance" | "rating" | "title" | "artist";
+type SortKey = "relevance" | "title" | "artist";
 type ViewMode = "grid" | "list";
 
 const SYNC_OPTIONS: { key: SyncFilter; label: string }[] = [
@@ -34,22 +33,17 @@ const SYNC_OPTIONS: { key: SyncFilter; label: string }[] = [
   { key: "line", label: "Line Sync" },
 ];
 
-const TREND_OPTIONS: { key: TrendFilter; label: string }[] = [
-  { key: "top", label: "Top" },
-  { key: "hot", label: "Hot" },
-  { key: "mxmweekly", label: "Weekly" },
-  { key: "mxmweekly_new", label: "New" },
-];
-
+// No "Trending" row and no "Rating" sort: the library is a local catalog with no
+// play counts or chart positions behind it, and offering controls that sort by
+// data we do not have would be theatre.
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "relevance", label: "Relevance" },
-  { key: "rating", label: "Rating" },
   { key: "title", label: "Title" },
   { key: "artist", label: "Artist" },
 ];
 
-// Musixmatch / iTunes genre ids — used directly if the genres endpoint
-// is unavailable on the API plan, and as the curated subset to display.
+// iTunes-style genre ids, matching what the catalog assigns. Used as the curated
+// subset to display when the catalog reports the genres it actually holds.
 const FALLBACK_GENRES: { id: number; name: string }[] = [
   { id: 14, name: "Pop" },
   { id: 18, name: "Hip-Hop/Rap" },
@@ -83,7 +77,6 @@ const SongSearch = () => {
 
   const [syncFilter, setSyncFilter] = useState<SyncFilter>("all");
   const [genre, setGenre] = useState<{ id: number; name: string } | null>(null);
-  const [trendFilter, setTrendFilter] = useState<TrendFilter>("top");
   const [explicitHide, setExplicitHide] = useState(true);
   const [sortBy, setSortBy] = useState<SortKey>("relevance");
   const [view, setView] = useState<ViewMode>("grid");
@@ -92,7 +85,7 @@ const SongSearch = () => {
 
   const navigate = useNavigate();
 
-  // Curate the live Musixmatch genre catalogue down to the popular ones.
+  // Show only the genres the catalog actually contains, in our preferred order.
   useEffect(() => {
     getGenres()
       .then((data) => {
@@ -113,13 +106,9 @@ const SongSearch = () => {
     return () => clearTimeout(t);
   }, [query]);
 
-  // Browse the charts whenever there's no keyword. Genre is fine here — it's
-  // applied as a client-side filter on the chart below — but a genre-only
-  // track.search with an empty query returns nothing, so genre browsing never
-  // routes through search.
+  // With no keyword we list the whole catalog; with one we search it.
   const browsing = !debounced.trim();
 
-  // Single source of truth: chart when idle-browsing, track.search otherwise.
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
@@ -128,10 +117,8 @@ const SongSearch = () => {
       try {
         let tracks: MxmTrack[];
         if (browsing) {
-          const data = await getChartTracks({ chart_name: trendFilter, page_size: 48 });
+          const data = await getChartTracks({ page_size: 48 });
           tracks = (data.track_list || []).map((t) => t.track);
-          // Genre has no chart endpoint, so refine the chart client-side by the
-          // genre tag each track already carries (same tag shown on the card).
           if (genre) {
             tracks = tracks.filter((t) =>
               t.primary_genres?.music_genre_list?.some(
@@ -143,7 +130,6 @@ const SongSearch = () => {
           const params: SearchSongsParams = { q: debounced.trim(), page_size: 48 };
           if (syncFilter === "line") params.f_has_subtitle = "1";
           if (genre) params.f_music_genre_id = String(genre.id);
-          if (sortBy === "rating") params.s_track_rating = "desc";
           const data = await searchSongs(params);
           tracks = (data.track_list || []).map((t) => t.track);
         }
@@ -162,7 +148,7 @@ const SongSearch = () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debounced, genre, syncFilter, trendFilter, sortBy]);
+  }, [debounced, genre, syncFilter, sortBy]);
 
   // Client-side refinement + sorting on top of whatever the API returned.
   const displayed = useMemo(() => {
@@ -171,9 +157,7 @@ const SongSearch = () => {
     else if (syncFilter === "line") t = t.filter((x) => x.has_subtitles === 1);
     if (explicitHide) t = t.filter((x) => x.explicit !== 1);
 
-    if (sortBy === "rating")
-      t.sort((a, b) => (b.track_rating ?? 0) - (a.track_rating ?? 0));
-    else if (sortBy === "title")
+    if (sortBy === "title")
       t.sort((a, b) => a.track_name.localeCompare(b.track_name));
     else if (sortBy === "artist")
       t.sort((a, b) => a.artist_name.localeCompare(b.artist_name));
@@ -186,7 +170,7 @@ const SongSearch = () => {
         trackName: track.track_name,
         artistName: track.artist_name,
         albumName: track.album_name,
-        albumCover: "",
+        albumCover: track.album_cover || "",
         hasSubtitles: track.has_subtitles === 1,
         hasRichsync: track.has_richsync === 1,
       },
@@ -216,7 +200,7 @@ const SongSearch = () => {
 
   const GridCard = ({ track }: { track: MxmTrack }) => {
     const [c1] = colorForTrack(track.track_id);
-    const cover = useSpotifyCover(undefined, track.track_name, track.artist_name);
+    const cover = useSpotifyCover(track.album_cover, track.track_name, track.artist_name);
     const [broken, setBroken] = useState(false);
     const badge = syncBadge(track);
     const genreName = track.primary_genres?.music_genre_list?.[0]?.music_genre?.music_genre_name;
@@ -294,7 +278,7 @@ const SongSearch = () => {
   };
 
   const ListCard = ({ track }: { track: MxmTrack }) => {
-    const cover = useSpotifyCover(undefined, track.track_name, track.artist_name);
+    const cover = useSpotifyCover(track.album_cover, track.track_name, track.artist_name);
     const [broken, setBroken] = useState(false);
     const badge = syncBadge(track);
     const genreName = track.primary_genres?.music_genre_list?.[0]?.music_genre?.music_genre_name;
@@ -419,7 +403,7 @@ const SongSearch = () => {
         <div className="relative border-b border-white/[0.04]">
           <div className="relative max-w-6xl mx-auto px-8 pt-8 pb-6">
           <div className="mb-5">
-            <p className="text-[10px] tracking-wide text-white/30 mb-2">Powered by <span className="font-semibold" style={{ color: "#ff6050" }}>Musixmatch</span></p>
+            <p className="text-[10px] tracking-wide text-white/30 mb-2">Encore's own song library</p>
             <h1 className="text-3xl font-black tracking-tight leading-[1.2] pb-1 text-white drop-shadow-[0_2px_14px_rgba(125,211,252,0.15)]">Search</h1>
           </div>
 
@@ -464,21 +448,6 @@ const SongSearch = () => {
                   {g.name}
                 </Opt>
               ))}
-            </FilterRow>
-
-            <FilterRow label="Trending">
-              {TREND_OPTIONS.map((t) => (
-                <Opt
-                  key={t.key}
-                  active={trendFilter === t.key}
-                  onClick={() => setTrendFilter(t.key)}
-                >
-                  {t.label}
-                </Opt>
-              ))}
-              {!browsing && (
-                <span className="text-[10px] text-white/20">(charts pause while searching — clear the keyword)</span>
-              )}
             </FilterRow>
 
             <FilterRow label="Explicit">

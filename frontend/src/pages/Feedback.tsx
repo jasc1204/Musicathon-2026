@@ -3,7 +3,8 @@ import Navbar from "../components/Navbar";
 import PitchReplayLane, { type LaneMarker } from "../components/PitchReplayLane";
 import Vinyl from "../components/Vinyl";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
-import { getTake, listTakes, getCoachVoiceFeedback, mediaUrl, type SavedSong, type TakeData } from "../services/api";
+import { getTake, listTakes, mediaUrl, type SavedSong, type TakeData } from "../services/api";
+import { speak, stopSpeaking, speechAvailable } from "../utils/speak";
 import { centsDescriptor, type NoteEvent } from "../utils/music";
 import type { TakeScore, ProblemSpot } from "../utils/scoreTake";
 import { getHighlights, getPitchTendency, getRangeCoverage, getProgressDelta } from "../utils/feedbackInsights";
@@ -131,11 +132,8 @@ const Feedback = () => {
   const [coachLoading, setCoachLoading] = useState(false);
   const [openLine, setOpenLine] = useState<number | null>(null);
 
-  // Coach voice — ElevenLabs reads the coach's notes aloud
-  const [coachAudioUrl, setCoachAudioUrl] = useState("");
-  const [coachVoiceLoading, setCoachVoiceLoading] = useState(false);
+  // Coach voice — the browser's built-in speech synthesis reads the notes aloud.
   const [coachVoicePlaying, setCoachVoicePlaying] = useState(false);
-  const coachVoiceRef = useRef<HTMLAudioElement | null>(null);
 
   // Replay engine (single shared audio element + rAF)
   const [replay, setReplay] = useState<{ key: string; start: number; end: number } | null>(null);
@@ -245,7 +243,7 @@ const Feedback = () => {
   const startReplay = useCallback((key: string, start: number, end: number, sourcePref?: "mic" | "original") => {
     const a = replayAudioRef.current;
     if (!a) return;
-    coachVoiceRef.current?.pause(); // don't overlap the song replay with the coach voice
+    stopSpeaking(); // don't overlap the song replay with the coach voice
     if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
 
     let source = sourcePref ?? replaySource;
@@ -292,7 +290,7 @@ const Feedback = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     // Stop any audio still playing when leaving the page — a detached <audio>
     // keeps playing in browsers otherwise.
-    coachVoiceRef.current?.pause();
+    stopSpeaking();
     replayAudioRef.current?.pause();
   }, []);
 
@@ -344,37 +342,25 @@ const Feedback = () => {
   }, [insights, takeScore, noMicData, songTitle, artistName, duration, problemSpots, segmentScores.length]);
 
   // New coach notes → drop any previously synthesized voice (e.g. switching takes).
+  // New notes (or leaving the page) must never keep talking over the next screen.
   useEffect(() => {
-    setCoachAudioUrl("");
+    stopSpeaking();
     setCoachVoicePlaying(false);
-    if (coachVoiceRef.current) coachVoiceRef.current.pause();
   }, [coach?.headline, coach?.summary, coach?.drill]);
 
-  const handlePlayCoachVoice = useCallback(async () => {
-    const el = coachVoiceRef.current;
-    if (!coach || !el) return;
-    if (coachVoicePlaying) { el.pause(); return; }
-    stopReplay(); // don't overlap with the song/mic replay
-    if (coachAudioUrl) {
-      try { el.currentTime = 0; } catch { /* ignore */ }
-      el.play().catch(() => setCoachVoicePlaying(false));
+  useEffect(() => () => stopSpeaking(), []);
+
+  const handlePlayCoachVoice = useCallback(() => {
+    if (!coach) return;
+    if (coachVoicePlaying) {
+      stopSpeaking();
+      setCoachVoicePlaying(false);
       return;
     }
-    try {
-      setCoachVoiceLoading(true);
-      const text = `${coach.headline} ${coach.summary} ${coach.drill}`;
-      const { audio_url } = await getCoachVoiceFeedback(text);
-      if (!audio_url) return; // ElevenLabs not configured on the backend
-      setCoachAudioUrl(audio_url);
-      el.src = mediaUrl(audio_url);
-      el.load();
-      await el.play();
-    } catch {
-      /* TTS unavailable — leave the written notes as-is */
-    } finally {
-      setCoachVoiceLoading(false);
-    }
-  }, [coach, coachAudioUrl, coachVoicePlaying, stopReplay]);
+    stopReplay(); // don't overlap with the song/mic replay
+    const text = `${coach.headline} ${coach.summary} ${coach.drill}`;
+    void speak(text, setCoachVoicePlaying);
+  }, [coach, coachVoicePlaying, stopReplay]);
 
   const timelineWindow = useMemo(() => {
     if (centsHistory.length > 0) {
@@ -638,30 +624,22 @@ const Feedback = () => {
           {/* Coach's Notes */}
           {coach && !noMicData && (
             <div className="mb-6 rounded-2xl border border-sky-400/15 bg-gradient-to-br from-sky-500/[0.07] via-sky-500/[0.02] to-transparent p-5">
-              <audio
-                ref={coachVoiceRef}
-                style={{ display: "none" }}
-                onPlay={() => setCoachVoicePlaying(true)}
-                onPause={() => setCoachVoicePlaying(false)}
-                onEnded={() => setCoachVoicePlaying(false)}
-              />
               <div className="flex items-center gap-2.5 mb-2.5">
                 <p className="text-[10px] uppercase tracking-[0.2em] text-sky-200/60 font-semibold">Coach's Notes</p>
-                <button
-                  onClick={handlePlayCoachVoice}
-                  disabled={coachVoiceLoading}
-                  title="Hear your coach read this aloud — voice by ElevenLabs"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 text-[11px] font-semibold transition-colors disabled:opacity-60"
-                >
-                  {coachVoiceLoading ? (
-                    <span className="w-3 h-3 border-2 border-sky-200/60 border-t-transparent rounded-full animate-spin" />
-                  ) : coachVoicePlaying ? (
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
-                  ) : (
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
-                  )}
-                  {coachVoiceLoading ? "Synthesizing…" : coachVoicePlaying ? "Stop" : "Listen"}
-                </button>
+                {speechAvailable() && (
+                  <button
+                    onClick={handlePlayCoachVoice}
+                    title="Hear your coach read this aloud, using your browser's voice"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/20 text-sky-200 hover:bg-sky-500/25 text-[11px] font-semibold transition-colors"
+                  >
+                    {coachVoicePlaying ? (
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                    ) : (
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
+                    )}
+                    {coachVoicePlaying ? "Stop" : "Listen"}
+                  </button>
+                )}
               </div>
               <p className="text-[15px] font-bold text-white/90 leading-snug mb-2">{coach.headline}</p>
               <p className="text-[13px] text-white/55 leading-relaxed mb-4">{coach.summary}</p>
@@ -669,7 +647,7 @@ const Feedback = () => {
                 <p className="text-[9px] font-bold uppercase tracking-wider text-sky-300/60 mb-1">Try this</p>
                 <p className="text-[13px] text-white/70 leading-relaxed">{coach.drill}</p>
               </div>
-              <p className="mt-2.5 text-[9px] font-bold uppercase tracking-[0.25em] text-white/20">Analysis by <span className="text-white/55">Claude</span> · Voice by <span className="text-white/55">ElevenLabs</span></p>
+              <p className="mt-2.5 text-[9px] font-bold uppercase tracking-[0.25em] text-white/20">Scored on this device · Read aloud by your browser</p>
               {insights?.highlights?.worstLine?.text && (
                 <button
                   onClick={() => {

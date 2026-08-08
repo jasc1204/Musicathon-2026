@@ -3,7 +3,8 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Lyrics from "../components/Lyrics";
 import PitchTracker from "../components/PitchTracker";
 import usePitchAnalysis from "../hooks/usePitchAnalysis";
-import { getLyrics, getRichSync, lalalUpload, lalalSeparate, lalalCheck, uploadAudio, saveSong, saveTake, mediaUrl } from "../services/api";
+import { getLyrics, getRichSync, getSyncedLyrics, uploadAudio, saveSong, saveTake, mediaUrl } from "../services/api";
+import { centreCancel, CentreCancelUnavailable, describeStems, type StemMethod } from "../utils/separateStems";
 import { NoteEvent, LyricSegment, freqToCentsOffset, formatTime } from "../utils/music";
 import { analyzeVocals } from "../utils/analyzeVocals";
 import { scoreTake } from "../utils/scoreTake";
@@ -49,6 +50,29 @@ const parseRichSync = (body: string): LyricSegment[] => {
       segments.push({ start: line.ts, end: lineEnd, text, words });
     }
   }
+  return segments;
+};
+
+/** Parse a line-timed LRC body ("[mm:ss.cc]text") into lyric segments. Used when
+ *  a song has line timing but not word timing — better than showing the words
+ *  with no timing at all, and far better than inventing timings. */
+const parseLrc = (body: string): LyricSegment[] => {
+  const segments: LyricSegment[] = [];
+  for (const raw of body.split("\n")) {
+    const m = raw.match(/^\[(\d+):(\d+(?:[.:]\d+)?)\](.*)$/);
+    if (!m) continue;
+    const text = m[3].trim();
+    if (!text) continue;
+    segments.push({
+      start: parseInt(m[1], 10) * 60 + parseFloat(m[2].replace(":", ".")),
+      end: 0,
+      text,
+    });
+  }
+  segments.sort((a, b) => a.start - b.start);
+  segments.forEach((s, i) => {
+    s.end = i + 1 < segments.length ? segments[i + 1].start : s.start + 4;
+  });
   return segments;
 };
 
@@ -100,12 +124,23 @@ const SongPlaying = (): React.ReactElement => {
   const albumCover = useSpotifyCover(trackState?.albumCover, songTitle, artistName);
 
   const [lyricSegments, setLyricSegments] = useState<LyricSegment[]>([]);
+  // Words we have, but with no timing to scroll them by.
+  const [untimedLyrics, setUntimedLyrics] = useState("");
   const [targetNotes, setTargetNotes] = useState<NoteEvent[]>([]);
   const [loadingLyrics, setLoadingLyrics] = useState(true);
   const [lyricsError, setLyricsError] = useState("");
   const [audioSource, setAudioSource] = useState<string>("");
   const [noVocalsUrl, setNoVocalsUrl] = useState<string>("");
-  const [audioMode] = useState<"full" | "instrumental">((trackState as any)?.audioMode || "full");
+  const [audioMode, setAudioMode] = useState<"full" | "instrumental">("full");
+
+  // Where the karaoke (vocal-free) track came from — drives the label the singer
+  // sees. "studio" only ever means real pre-separated files shipped with the song.
+  const [stemMethod, setStemMethod] = useState<StemMethod | null>(null);
+  const [stemNote, setStemNote] = useState("");
+  const [separating, setSeparating] = useState(false);
+  const [separateError, setSeparateError] = useState("");
+  // Blob URLs we minted locally, so they can be revoked on unmount.
+  const localStemUrlRef = useRef<string>("");
   const [debugMode, setDebugMode] = useState(false);
 
   useEffect(() => {
@@ -169,10 +204,16 @@ const SongPlaying = (): React.ReactElement => {
       if (!audioUrl) return;
 
       setAudioSource(saved.audio_url);
-      if (saved.no_vocals_url) setNoVocalsUrl(saved.no_vocals_url);
+      if (saved.no_vocals_url) {
+        // Real pre-separated files that shipped with the song. We are only
+        // allowed to call this "studio" because the files genuinely exist.
+        setNoVocalsUrl(saved.no_vocals_url);
+        setStemMethod("studio");
+        setStemNote(saved.stem_note || "");
+      }
       setPipelineStage("analyzing");
       setPipelinePercent(85);
-      setPipelineProgress(saved.lead_vocals_url ? "Loading saved lead vocals..." : "Loading saved audio...");
+      setPipelineProgress(saved.lead_vocals_url ? "Reading the vocal stem for notes..." : "Reading the track for notes...");
 
       try {
         const notes = await analyzeVocals(mediaUrl(audioUrl));
@@ -215,20 +256,31 @@ const SongPlaying = (): React.ReactElement => {
       setLoadingLyrics(true);
       setLyricsError("");
       try {
+        // Best timing first: word-level, then line-level. If a song only has
+        // untimed words we show nothing rather than inventing timings — a lyric
+        // that scrolls to a made-up clock is worse than no lyric at all.
         const richData = await getRichSync(id);
         if (richData.richsync?.richsync_body && !cancelled) {
-          const segments = parseRichSync(richData.richsync.richsync_body);
-          setLyricSegments(segments);
-        } else {
-          const lyricsData = await getLyrics(id);
-          if (!cancelled && lyricsData.lyrics?.lyrics_body) {
-            const lines = lyricsData.lyrics.lyrics_body.split("\n").filter((l: string) => l.trim());
-            const segments: LyricSegment[] = lines.map((l: string, i: number) => ({
-              start: i * 3,
-              end: (i + 1) * 3,
-              text: l,
-            }));
+          setLyricSegments(parseRichSync(richData.richsync.richsync_body));
+          return;
+        }
+
+        const subs = await getSyncedLyrics(id);
+        if (subs.subtitle?.subtitle_body && !cancelled) {
+          const segments = parseLrc(subs.subtitle.subtitle_body);
+          if (segments.length) {
             setLyricSegments(segments);
+            return;
+          }
+        }
+
+        // Nothing timed. Confirm whether words exist at all, purely so the
+        // message can be accurate about why they aren't scrolling.
+        const lyricsData = await getLyrics(id);
+        if (!cancelled) {
+          setLyricSegments([]);
+          if (lyricsData.lyrics?.lyrics_body?.trim()) {
+            setUntimedLyrics(lyricsData.lyrics.lyrics_body.trim());
           }
         }
       } catch (err) {
@@ -275,76 +327,39 @@ const SongPlaying = (): React.ReactElement => {
       uploadedAudioUrl = uploadResult.url;
       setAudioSource(uploadedAudioUrl);
 
+      // Make the karaoke track here in the browser by cancelling the centre
+      // channel. This is real work happening locally — the progress below tracks
+      // it, and if it can't be done we say so rather than pretending.
       setPipelineStage("separating");
-      setPipelineProgress("Uploading to LALAL.AI...");
-      setPipelinePercent(10);
+      setPipelineProgress("Removing the centre channel in your browser…");
+      setPipelinePercent(35);
 
-      let leadVocalsUrl = "";
-      let noVocalsUrl = "";
       try {
-        const lalalUploadResult = await lalalUpload(file);
-        const sourceId = lalalUploadResult.id;
-
-        setPipelineProgress("Extracting lead vocals + backing...");
-        setPipelinePercent(15);
-        const sepResult = await lalalSeparate(sourceId, "vocals", "lead_back");
-        const taskId = sepResult.task_id;
-
-        for (let i = 0; i < 60; i++) {
-          await new Promise((r) => setTimeout(r, 3000));
-          let checkResult: Record<string, { status: string; progress?: number; result?: { tracks: Array<{ label: string; local_url?: string }> } }>;
-          try {
-            checkResult = await lalalCheck([taskId]);
-          } catch (e) {
-            setPipelineProgress(`Separating vocals... check failed, retrying (${i * 3}s)`);
-            continue;
-          }
-          const taskData = checkResult[taskId];
-
-          if (!taskData) {
-            setPipelineProgress(`Separating vocals... waiting (${i * 3}s)`);
-            continue;
-          }
-
-          if (taskData.status === "success" && taskData.result?.tracks) {
-            for (const track of taskData.result.tracks) {
-              if (track.label === "vocals@0" && track.local_url) {
-                leadVocalsUrl = track.local_url;
-              }
-              if ((track.label === "no_vocals" || track.label === "mix_no_lead") && track.local_url) {
-                noVocalsUrl = track.local_url;
-              }
-            }
-            console.log("[LALAL] Separation complete. leadVocalsUrl:", leadVocalsUrl, "noVocalsUrl:", noVocalsUrl);
-            break;
-          }
-          if (taskData.status === "error" || taskData.status === "cancelled") {
-            throw new Error("LALAL.AI separation failed");
-          }
-          const pct = taskData.progress ?? 0;
-          const displayPct = 15 + Math.round(pct * 0.65);
-          setPipelinePercent(displayPct);
-          setPipelineProgress(`Separating vocals... ${pct}%`);
-        }
+        const result = await centreCancel(mediaUrl(uploadResult.url));
+        localStemUrlRef.current = result.url;
+        setNoVocalsUrl(result.url);
+        setStemMethod("centre-cancel");
+        setStemNote(
+          result.nearlyMono
+            ? "This mix is almost entirely centre-panned, so removing the centre leaves very little behind."
+            : `About ${Math.round(result.centreRatio * 100)}% of this mix sits in the centre and was cancelled.`
+        );
       } catch (sepErr) {
-        // Vocal separation is a nice-to-have — if LALAL.AI is unavailable (no key,
-        // rate-limited, network, or a failed job) fall back to the original mix so
-        // the singer can still do a full take and get scored.
-        console.warn("Separation unavailable, using original audio:", sepErr);
-        leadVocalsUrl = "";
-        noVocalsUrl = "";
-        setPipelineProgress("Vocal separation unavailable — using the original track…");
+        // Not fatal: the singer can still do a full take against the original mix.
+        const why = sepErr instanceof CentreCancelUnavailable ? sepErr.message : "The centre channel could not be removed.";
+        console.warn("Centre cancellation unavailable:", sepErr);
+        setSeparateError(why);
+        setStemMethod(null);
       }
 
-      if (noVocalsUrl) setNoVocalsUrl(noVocalsUrl);
+      // Only the original upload is stored server-side; the karaoke render lives
+      // in this tab as a blob and is remade next time (it costs milliseconds).
+      saveSongToLibrary(uploadResult.url, "", "");
 
-      saveSongToLibrary(uploadResult.url, leadVocalsUrl, noVocalsUrl);
-
-      const analyzeUrl = leadVocalsUrl || uploadResult.url;
       setPipelineStage("analyzing");
       setPipelinePercent(85);
-      setPipelineProgress(leadVocalsUrl ? "Analyzing lead vocals for notes..." : "Analyzing original audio for notes...");
-      const notes = await analyzeVocals(mediaUrl(analyzeUrl));
+      setPipelineProgress("Reading the track for notes...");
+      const notes = await analyzeVocals(mediaUrl(uploadResult.url));
       setTargetNotes(notes);
 
       setPipelinePercent(100);
@@ -353,7 +368,7 @@ const SongPlaying = (): React.ReactElement => {
     } catch (err) {
       console.error("Pipeline error:", err);
       setPipelineStage("error");
-      setPipelineProgress(err instanceof Error ? err.message : "LALAL separation failed. Please try again.");
+      setPipelineProgress(err instanceof Error ? err.message : "That track could not be prepared. Please try again.");
       setPipelinePercent(0);
     }
   };
@@ -362,6 +377,45 @@ const SongPlaying = (): React.ReactElement => {
     const file = e.target.files?.[0];
     if (file) runPipeline(file);
   };
+
+  /**
+   * Switch between the full mix and the vocal-free mix. If the song shipped with
+   * real stems we just point at them; otherwise the browser renders a centre-
+   * cancelled version on the spot. The spinner is genuine local work.
+   */
+  const chooseAudioMode = useCallback(async (mode: "full" | "instrumental") => {
+    setSeparateError("");
+    if (mode === "full" || noVocalsUrl) {
+      setAudioMode(mode);
+      return;
+    }
+    if (!audioSource) return;
+    try {
+      setSeparating(true);
+      const result = await centreCancel(mediaUrl(audioSource));
+      localStemUrlRef.current = result.url;
+      setNoVocalsUrl(result.url);
+      setStemMethod("centre-cancel");
+      setStemNote(
+        result.nearlyMono
+          ? "This mix is almost entirely centre-panned, so removing the centre leaves very little behind."
+          : `About ${Math.round(result.centreRatio * 100)}% of this mix sits in the centre and was cancelled.`
+      );
+      setAudioMode("instrumental");
+    } catch (err) {
+      setSeparateError(
+        err instanceof CentreCancelUnavailable ? err.message : "The centre channel could not be removed for this track."
+      );
+      setAudioMode("full");
+    } finally {
+      setSeparating(false);
+    }
+  }, [audioSource, noVocalsUrl]);
+
+  // Free the karaoke render when leaving the page.
+  useEffect(() => () => {
+    if (localStemUrlRef.current) URL.revokeObjectURL(localStemUrlRef.current);
+  }, []);
 
   const handleLoadedMetadata = () => {
     if (!audioElementRef.current) return;
@@ -721,9 +775,10 @@ return (
             </div>
           </div>
 
-          {/* Vocal separation is LALAL.AI's engine — credit it, brand color on the name */}
+          {/* Every step above runs on this device — say so, rather than crediting
+              a service that is not involved. */}
           <p className="absolute bottom-6 left-1/2 -translate-x-1/2 text-[10px] tracking-wide text-white/25">
-            Powered by <span className="font-semibold" style={{ color: "#f5ce2e" }}>LALAL.AI</span>
+            Processed in your browser
           </p>
         </div>
       )}
@@ -756,9 +811,56 @@ return (
               <p className="text-sm text-white/40">{artistName}</p>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 mb-5">
+            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 mb-4">
               <p className="text-[11px] uppercase tracking-[0.2em] text-white/25 font-bold mb-4">Check your devices</p>
               <DevicePickers {...devices} />
+            </div>
+
+            {/* Which mix to sing against. The label under it names exactly how the
+                vocal-free version was produced — never implying a service ran. */}
+            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-5 mb-5">
+              <p className="text-[11px] uppercase tracking-[0.2em] text-white/25 font-bold mb-3">Backing track</p>
+              <div className="flex gap-2">
+                {([
+                  { key: "full" as const, label: "Full mix" },
+                  { key: "instrumental" as const, label: "Vocals removed" },
+                ]).map((opt) => (
+                  <button
+                    key={opt.key}
+                    onClick={() => chooseAudioMode(opt.key)}
+                    disabled={separating}
+                    className={`flex-1 py-2 rounded-xl text-[13px] font-semibold border transition-colors disabled:opacity-50 ${
+                      audioMode === opt.key
+                        ? "bg-sky-500/20 border-sky-400/40 text-sky-100"
+                        : "bg-white/[0.03] border-white/[0.08] text-white/45 hover:text-white/80"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {separating && (
+                <p className="mt-3 flex items-center gap-2 text-[11px] text-sky-200/70">
+                  <span className="w-3 h-3 border-2 border-sky-300/60 border-t-transparent rounded-full animate-spin" />
+                  Subtracting the stereo channels…
+                </p>
+              )}
+
+              {!separating && separateError && (
+                <p className="mt-3 text-[11px] text-amber-200/80">{separateError}</p>
+              )}
+
+              {!separating && !separateError && audioMode === "instrumental" && stemMethod && (
+                <div className="mt-3">
+                  <p className="text-[11px] font-semibold text-sky-200/80">
+                    {describeStems(stemMethod).label}
+                  </p>
+                  <p className="text-[10px] leading-relaxed text-white/35 mt-0.5">
+                    {stemNote || describeStems(stemMethod).detail}
+                  </p>
+                </div>
+              )}
             </div>
 
             <button
@@ -875,10 +977,14 @@ return (
                   <span className="text-xs text-white/30 animate-pulse">Starting mic...</span>
                 )}
                 {/* Only flag instrumental mode — "Full Mix" is the default and
-                    just added clutter next to the Finish Take button. */}
-                {audioMode === "instrumental" && noVocalsUrl && (
-                  <span className="text-[10px] text-sky-300/40 uppercase tracking-wider">
-                    Instrumental
+                    just added clutter next to the Finish Take button. The wording
+                    states which method produced the track being sung against. */}
+                {audioMode === "instrumental" && noVocalsUrl && stemMethod && (
+                  <span
+                    className="text-[10px] text-sky-300/40 uppercase tracking-wider"
+                    title={stemNote || describeStems(stemMethod).detail}
+                  >
+                    {stemMethod === "studio" ? "Studio stem" : "Centre removed"}
                   </span>
                 )}
               </div>
@@ -967,13 +1073,26 @@ return (
               className="flex-shrink-0 rounded-2xl border border-white/[0.06] overflow-hidden py-1"
               style={{ background: "linear-gradient(180deg, rgba(10,22,40,0.45) 0%, rgba(2,6,12,0.55) 100%)" }}
             >
-              <Lyrics
-                segments={lyricSegments}
-                playbackTime={playbackTime}
-                loading={loadingLyrics}
-                error={lyricsError}
-                debug={debugMode}
-              />
+              {!loadingLyrics && lyricSegments.length === 0 && untimedLyrics ? (
+                // Words without timing: shown once, static. Scrolling them to an
+                // invented clock would teach the singer the wrong entry points.
+                <div className="px-4 py-3">
+                  <p className="text-[10px] uppercase tracking-[0.2em] text-white/25 font-bold mb-1.5">
+                    Lyrics · not timed for this track
+                  </p>
+                  <p className="text-sm text-white/55 leading-relaxed whitespace-pre-line max-h-24 overflow-y-auto">
+                    {untimedLyrics}
+                  </p>
+                </div>
+              ) : (
+                <Lyrics
+                  segments={lyricSegments}
+                  playbackTime={playbackTime}
+                  loading={loadingLyrics}
+                  error={lyricsError}
+                  debug={debugMode}
+                />
+              )}
             </div>
 
             {targetNotes.length > 0 && (

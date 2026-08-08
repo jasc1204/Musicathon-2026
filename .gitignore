@@ -14,3 +14,7 @@ backend/static/
 
 # Stray download at repo root (not part of the app)
 /*.webm
+# Runtime song catalog — machine-local songs (and anything we may hold a personal
+# copy of but must not redistribute). The SHIPPED seed catalog is
+# backend/catalog_data/, which IS committed.
+backend/catalog/

@@ -4,13 +4,15 @@
 const API_ORIGIN = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE ?? "").replace(/\/+$/, "");
 const API_BASE = `${API_ORIGIN}/api`;
 
-/** Prefix a backend-served path (/uploads/*, /static/*) with the API origin so
- *  it resolves to the backend, not the static-site origin. Absolute URLs and
- *  any other paths pass through unchanged. */
+/** Prefix a backend-served path (/uploads/*, /static/*, /catalog/*) with the API
+ *  origin so it resolves to the backend, not the static-site origin. Absolute
+ *  URLs, and blob: URLs made locally by the stem separator, pass through. */
 export const mediaUrl = (path: string | undefined): string => {
   if (!path) return "";
-  if (/^https?:\/\//i.test(path)) return path;
-  if (path.startsWith("/uploads") || path.startsWith("/static")) return `${API_ORIGIN}${path}`;
+  if (/^(https?:|blob:|data:)/i.test(path)) return path;
+  if (path.startsWith("/uploads") || path.startsWith("/static") || path.startsWith("/catalog")) {
+    return `${API_ORIGIN}${path}`;
+  }
   return path;
 };
 
@@ -66,7 +68,7 @@ export interface MxmTrack {
 
 export const searchSongs = (params: SearchSongsParams) =>
   fetchApi<{ track_list: Array<{ track: MxmTrack }> }>(
-    `/musixmatch/search?${new URLSearchParams(
+    `/catalog/search?${new URLSearchParams(
       Object.fromEntries(
         Object.entries(params).filter(([, v]) => v !== undefined && v !== "")
       ) as Record<string, string>
@@ -80,7 +82,7 @@ export interface MusicGenre {
 
 export const getGenres = () =>
   fetchApi<{ music_genre_list: Array<{ music_genre: MusicGenre }> }>(
-    "/musixmatch/genres"
+    "/catalog/genres"
   );
 
 export const getLyrics = (trackId: number) =>
@@ -92,11 +94,11 @@ export const getLyrics = (trackId: number) =>
       lyrics_language?: string;
       explicit: number;
     };
-  }>(`/musixmatch/lyrics?track_id=${trackId}`);
+  }>(`/catalog/lyrics?track_id=${trackId}`);
 
 export const getSpotifyCover = (track: string, artist: string) =>
   fetchApi<{ cover: string | null; status?: "ok" | "not_found" | "error" }>(
-    `/spotify/cover?track=${encodeURIComponent(track)}&artist=${encodeURIComponent(artist)}`
+    `/catalog/cover?track=${encodeURIComponent(track)}&artist=${encodeURIComponent(artist)}`
   );
 
 export const getSyncedLyrics = (trackId: number) =>
@@ -106,7 +108,7 @@ export const getSyncedLyrics = (trackId: number) =>
       subtitle_body: string;
       language: string;
     };
-  }>(`/musixmatch/subtitles?track_id=${trackId}`);
+  }>(`/catalog/subtitles?track_id=${trackId}`);
 
 export const getTrackInfo = (trackId: number) =>
   fetchApi<{
@@ -123,7 +125,7 @@ export const getTrackInfo = (trackId: number) =>
       first_release_date?: string;
       track_length?: number;
     };
-  }>(`/musixmatch/track?track_id=${trackId}`);
+  }>(`/catalog/track?track_id=${trackId}`);
 
 export const getRichSync = (trackId: number) =>
   fetchApi<{
@@ -132,7 +134,7 @@ export const getRichSync = (trackId: number) =>
       richsync_body: string;
       language: string;
     };
-  }>(`/musixmatch/richsync?track_id=${trackId}`);
+  }>(`/catalog/richsync?track_id=${trackId}`);
 
 export interface ChartTrackParams {
   country?: string;
@@ -167,7 +169,7 @@ export const getChartTracks = (params: ChartTrackParams = {}) =>
         commontrack_id: number;
       };
     }>;
-  }>(`/musixmatch/chart?${new URLSearchParams(params as unknown as Record<string, string>)}`);
+  }>(`/catalog/chart?${new URLSearchParams(params as unknown as Record<string, string>)}`);
 
 export const uploadAudio = async (file: File) => {
   const formData = new FormData();
@@ -183,49 +185,9 @@ export const uploadAudio = async (file: File) => {
   return res.json() as Promise<{ filename: string; url: string }>;
 };
 
-export const lalalUpload = async (file: File) => {
-  const arrayBuffer = await file.arrayBuffer();
-  const safeName = btoa(unescape(encodeURIComponent(file.name)));
-  const res = await fetch(`${API_BASE}/lalal/upload`, {
-    method: "POST",
-    body: arrayBuffer,
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-Filename": safeName,
-    },
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || err.error || `API error ${res.status}`);
-  }
-  return res.json() as Promise<{ id: string; name: string; size: number; duration: number; expires: number }>;
-};
-
-export const lalalSeparate = async (sourceId: string, stem: string = "vocals", multivocal: string = "lead_back") =>
-  fetchApi<{ task_id: string }>("/lalal/separate", {
-    method: "POST",
-    body: JSON.stringify({ source_id: sourceId, stem, multivocal }),
-  });
-
-export const lalalCheck = async (taskIds: string[]) => {
-  const res = await fetch(`${API_BASE}/lalal/check`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ task_ids: taskIds }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || err.error || `API error ${res.status}`);
-  }
-  return res.json() as Promise<Record<string, {
-    status: string;
-    progress?: number;
-    result?: {
-      tracks: Array<{ type: string; label: string; url: string; local_url?: string }>;
-      duration: number;
-    };
-  }>>;
-};
+// Vocal separation has no API client any more: a song either ships with real
+// pre-separated stems (served straight from the catalog) or the browser does
+// centre-channel removal itself — see utils/separateStems.ts.
 
 export interface CoachFeedbackParams {
   pitch_history: Array<{
@@ -261,20 +223,18 @@ export const getCoachFeedback = (params: CoachFeedbackParams) =>
     body: JSON.stringify(params),
   });
 
-export const getCoachVoiceFeedback = (text: string, voiceId?: string) =>
-  fetchApi<{ audio_url: string }>("/coach/voice", {
-    method: "POST",
-    body: JSON.stringify({ text, voice_id: voiceId }),
-  });
+// The coach is read aloud by the browser's own speechSynthesis (utils/speak.ts).
+// There is no TTS endpoint to call.
 
-export const getElevenLabsVoices = () =>
-  fetchApi<Array<{ voice_id: string; name: string; labels: Record<string, string> }>>("/elevenlabs/voices");
-
-export const generateSpeech = (text: string, voiceId: string) =>
-  fetchApi<{ audio_url: string }>("/elevenlabs/speak", {
-    method: "POST",
-    body: JSON.stringify({ text, voice_id: voiceId }),
-  });
+/** How a song's licence is described in its catalog entry. */
+export interface SongLicense {
+  name?: string;
+  url?: string;
+  source_url?: string;
+  attribution?: string;
+  changes?: string;
+  note?: string;
+}
 
 export interface SavedSong {
   id: number;
@@ -289,6 +249,12 @@ export interface SavedSong {
   has_richsync: number;
   has_subtitles: number;
   created_at: string;
+  /** "studio" = real pre-separated stem files exist; "none" = the browser must
+   *  do its own centre-channel removal. Drives the label shown to the singer. */
+  stem_source?: "studio" | "none";
+  stem_note?: string;
+  license?: SongLicense;
+  from_catalog?: boolean;
 }
 
 export const listSongs = () =>

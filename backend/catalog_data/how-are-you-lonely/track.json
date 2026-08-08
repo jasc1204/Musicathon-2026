@@ -1,0 +1,21 @@
+{
+  "title": "How Are You Lonely?",
+  "artist": "Mr_Yesterday",
+  "album": "ccMixter",
+  "genre": "Alternative",
+  "language": "en",
+  "duration_seconds": 200.73,
+  "explicit": false,
+
+  "publish": true,
+  "license": {
+    "name": "CC BY 3.0",
+    "url": "http://creativecommons.org/licenses/by/3.0/",
+    "source_url": "https://ccmixter.org/files/Mr_Yesterday/65412",
+    "attribution": "\"How Are You Lonely?\" by Mr_Yesterday, available at https://ccmixter.org/files/Mr_Yesterday/65412 — licensed under CC BY 3.0 (http://creativecommons.org/licenses/by/3.0/). Lyrics © & (cc)BY D A Ayer.",
+    "changes": "The artist's backing-track stem was transcoded to MP3 and trimmed from 268s to 200.727s so it matches the length of the mix. The vocal stem was transcoded to MP3. No other changes.",
+    "note": "Licence verified directly on the upload page: 'Creative Commons Attribution (3.0)'. The page credits no third-party samples. Lyrics are NOT shipped with this song, so no lyric rights are exercised."
+  },
+
+  "stem_note": "These are the ARTIST'S OWN published stems, downloaded from the same CC BY upload — not something this app separated. Nothing was run through a separation service to produce them."
+}
