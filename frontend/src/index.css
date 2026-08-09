@@ -338,3 +338,16 @@ input[type="range"].seek-bar:disabled::-webkit-slider-thumb {
 .countdown-pop {
   animation: countdown-pop 1s ease-out forwards;
 }
+
+/* ---- Reduced motion: collapse animations/transitions to an instant instead
+   of removing them, so `both`/`forwards` reveals (shadow-reveal, lib-card-in,
+   countdown-pop) still land on their visible end states. ---- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

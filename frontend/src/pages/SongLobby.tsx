@@ -61,7 +61,7 @@ const SongLobby = () => {
         <Navbar />
       </div>
 
-      <div className="relative z-10 max-w-xl mx-auto px-8 py-16 flex flex-col items-center text-center">
+      <main className="relative z-10 max-w-xl mx-auto px-8 py-16 flex flex-col items-center text-center">
         {/* Song card */}
         {albumCover ? (
           <img src={albumCover} alt="" className="w-32 h-32 rounded-2xl object-cover border border-white/10 shadow-2xl shadow-black/50 mb-6" />
@@ -140,7 +140,7 @@ const SongLobby = () => {
         </div>
 
         <p className="text-[11px] text-white/20 mt-5">Use the official release so the synced lyrics line up correctly.</p>
-      </div>
+      </main>
     </div>
   );
 };

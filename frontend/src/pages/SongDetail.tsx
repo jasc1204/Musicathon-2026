@@ -102,7 +102,7 @@ const SongDetail = () => {
         <Navbar />
       </div>
 
-      <div className="relative z-10 max-w-2xl mx-auto px-8 py-10">
+      <main className="relative z-10 max-w-2xl mx-auto px-8 py-10">
         {/* Hero */}
         <div className="flex items-center gap-6 mb-9">
           {albumCover ? (
@@ -199,7 +199,7 @@ const SongDetail = () => {
           </svg>
           {takeCount > 0 ? "Sing Again" : "Start Singing"}
         </button>
-      </div>
+      </main>
     </div>
   );
 };

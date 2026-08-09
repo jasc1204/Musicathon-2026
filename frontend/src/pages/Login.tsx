@@ -19,7 +19,7 @@ const Login = () => {
     <div className="relative flex items-center justify-center min-h-screen overflow-hidden bg-black">
       <div className="absolute inset-0 bg-gradient-to-br from-sky-950/40 via-black to-sky-950/20" />
 
-      <div className="relative z-10 flex rounded-2xl overflow-hidden shadow-2xl shadow-sky-500/10 ring-1 ring-white/[0.08] backdrop-blur-xl">
+      <main className="relative z-10 flex rounded-2xl overflow-hidden shadow-2xl shadow-sky-500/10 ring-1 ring-white/[0.08] backdrop-blur-xl">
         <form onSubmit={handleSubmit} className="flex flex-col gap-4 bg-white/[0.04] backdrop-blur-2xl w-96 px-10 py-12">
           <div className="mb-2">
             <h1 className="text-2xl font-bold text-white">Welcome back</h1>
@@ -72,7 +72,7 @@ const Login = () => {
             <p className="text-sm text-white/40 mt-2">Your AI singing coach. Real-time pitch feedback, lyric syncing, and personalized coaching.</p>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

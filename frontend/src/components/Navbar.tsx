@@ -11,7 +11,7 @@ const Navbar = () => {
   ];
 
   return (
-    <div className="flex items-center justify-between px-8 py-3 border-b border-white/[0.04]">
+    <nav className="flex items-center justify-between px-8 py-3 border-b border-white/[0.04]">
       <div className="flex items-center gap-6">
         <button
           onClick={() => navigate("/menu")}
@@ -19,7 +19,7 @@ const Navbar = () => {
         >
           Musicathon
         </button>
-        <nav className="flex items-center gap-1">
+        <div className="flex items-center gap-1">
           {links.map((link) => {
             const active = location.pathname === link.path;
             return (
@@ -36,10 +36,10 @@ const Navbar = () => {
               </button>
             );
           })}
-        </nav>
+        </div>
       </div>
       <ProfileBar />
-    </div>
+    </nav>
   );
 };
 
