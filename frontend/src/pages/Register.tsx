@@ -96,7 +96,7 @@ const Register = () => {
         <div className="hidden md:flex w-96 flex-col justify-end p-8 relative overflow-hidden bg-gradient-to-br from-sky-950/60 to-black/40 backdrop-blur-sm">
           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
           <div className="relative z-10">
-            <p className="text-3xl font-extrabold text-white tracking-tight">Musicathon</p>
+            <p className="text-3xl font-extrabold text-white tracking-tight">Encore</p>
             <p className="text-sm text-white/40 mt-2">Your AI singing coach. Real-time pitch feedback, lyric syncing, and personalized coaching.</p>
           </div>
         </div>

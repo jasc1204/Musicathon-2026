@@ -3,7 +3,7 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Lyrics from "../components/Lyrics";
 import PitchTracker from "../components/PitchTracker";
 import usePitchAnalysis from "../hooks/usePitchAnalysis";
-import { getLyrics, getRichSync, getSyncedLyrics, uploadAudio, saveSong, saveTake, mediaUrl } from "../services/api";
+import { getLyrics, getRichSync, getSyncedLyrics, getSong, uploadAudio, saveSong, saveTake, mediaUrl } from "../services/api";
 import { centreCancel, CentreCancelUnavailable, describeStems, type StemMethod } from "../utils/separateStems";
 import { NoteEvent, LyricSegment, freqToCentsOffset, formatTime } from "../utils/music";
 import { analyzeVocals } from "../utils/analyzeVocals";
@@ -117,11 +117,27 @@ const SongPlaying = (): React.ReactElement => {
     savedSong?: SavedSong;
   } | null;
 
-  const songTitle = trackState?.trackName || "Unknown Song";
-  const artistName = trackState?.artistName || "Unknown Artist";
+  // Recover the saved song on refresh / shared deep-link — navigation state is
+  // in-memory only, so a hard load of /sing/<id> showed "Unknown Song" and an
+  // Upload MP3 prompt for a song the library already has (2026-08-09 sweep).
+  // Same recovery SongLobby does.
+  const [recoveredSong, setRecoveredSong] = useState<SavedSong | undefined>(undefined);
+  useEffect(() => {
+    const id = Number(trackId);
+    if (!Number.isFinite(id) || id <= 0 || trackState?.savedSong) return;
+    let cancelled = false;
+    getSong(id)
+      .then((s) => { if (!cancelled && s) setRecoveredSong(s); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [trackId, trackState?.savedSong]);
+  const savedSong = trackState?.savedSong || recoveredSong;
+
+  const songTitle = savedSong?.track_name || trackState?.trackName || "Unknown Song";
+  const artistName = savedSong?.artist_name || trackState?.artistName || "Unknown Artist";
   // Covers come from Spotify (Musixmatch usually has none) — resolve once and
   // reuse for display, the saved library row, and the feedback hand-off.
-  const albumCover = useSpotifyCover(trackState?.albumCover, songTitle, artistName);
+  const albumCover = useSpotifyCover(savedSong?.album_cover || trackState?.albumCover, songTitle, artistName);
 
   const [lyricSegments, setLyricSegments] = useState<LyricSegment[]>([]);
   // Words we have, but with no timing to scroll them by.
@@ -195,7 +211,7 @@ const SongPlaying = (): React.ReactElement => {
 
   useEffect(() => {
     if (savedSongLoaded.current) return;
-    const saved = trackState?.savedSong;
+    const saved = savedSong;
     if (!saved) return;
     savedSongLoaded.current = true;
 
@@ -230,7 +246,8 @@ const SongPlaying = (): React.ReactElement => {
     };
 
     loadSavedSong();
-  }, [trackState?.savedSong]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedSong]);
 
   // Auto-run the pipeline when an MP3 was picked on the lobby and handed off
   // via navigation state — so there's no redundant upload step on this page.
@@ -648,7 +665,7 @@ const SongPlaying = (): React.ReactElement => {
           albumCover,
           hasSubtitles: trackState?.hasSubtitles,
           hasRichsync: trackState?.hasRichsync,
-          savedSong: trackState?.savedSong,
+          savedSong,
           audioSource,
           micRecordingUrl,
           pitchRecords: records,
@@ -661,7 +678,7 @@ const SongPlaying = (): React.ReactElement => {
         },
       });
     }
-  }, [listening, pitchAnalysis, stopDetection, targetNotes, lyricSegments, duration, trackId, songTitle, artistName, trackState, navigate, audioSource]);
+  }, [listening, pitchAnalysis, stopDetection, targetNotes, lyricSegments, duration, trackId, songTitle, artistName, trackState, savedSong, navigate, audioSource]);
 
   const handleSongEnded = () => {
     endTake();

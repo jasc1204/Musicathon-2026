@@ -17,7 +17,7 @@ const Navbar = () => {
           onClick={() => navigate("/menu")}
           className="text-lg font-extrabold tracking-tight text-white/90 hover:text-white transition-colors"
         >
-          Musicathon
+          Encore
         </button>
         <div className="flex items-center gap-1">
           {links.map((link) => {
